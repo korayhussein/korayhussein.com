@@ -51,6 +51,12 @@ function isGridFilename(filename) {
   return /(^|[\s_-])grid([\s_.-]|\d|$)/i.test(String(filename || ""));
 }
 
+function isDigitalsFolderName(rawName) {
+  const s = String(rawName || "").trim();
+  if (!s) return false;
+  return /^(?:\d+[_\s.-]*)?(?:agency\s+|raw\s+|unedited\s+|client\s+)?(?:digitals?|polaroids?)(?:\s*(?:&|and|\+|\/|-)\s*(?:digitals?|polaroids?))?$/i.test(s);
+}
+
 function isSupportedImageFile(filename) {
   const fn = String(filename || "").trim();
   if (!fn || fn.startsWith(".") || /^thumbs\.db$/i.test(fn)) return false;
@@ -96,12 +102,54 @@ async function fetchEmbeddedFolderEntries(folderId) {
   return entries;
 }
 
-async function crawlDriveTree(rootFolderId) {
+async function crawlDriveTree(rootFolderId, mode = "delivery") {
+  const isDigitalsMode = mode === "digitals";
   const collectedFiles = [];
-  const queue = [{ folderId: rootFolderId, pathParts: [], depth: 0 }];
   const visited = new Set([rootFolderId]);
   const MAX_DEPTH = 4;
   const CONCURRENCY = 4;
+  let effectiveFolderId = rootFolderId;
+
+  const topEntries = await fetchEmbeddedFolderEntries(rootFolderId);
+  const digitalsSubfolders = topEntries.filter(e => e.isFolder && isDigitalsFolderName(e.title));
+  const queue = [];
+
+  if (isDigitalsMode && digitalsSubfolders.length > 0) {
+    // Parent shoot folder pasted into Digitals: scope exclusively to Digitals / Polaroids subfolder(s)
+    if (digitalsSubfolders.length === 1) {
+      effectiveFolderId = digitalsSubfolders[0].id;
+    }
+    digitalsSubfolders.forEach(entry => {
+      visited.add(entry.id);
+      queue.push({
+        folderId: entry.id,
+        pathParts: digitalsSubfolders.length > 1 ? [entry.title] : [],
+        depth: 1
+      });
+    });
+  } else {
+    for (const entry of topEntries) {
+      if (entry.isFolder) {
+        if (!isDigitalsMode && isDigitalsFolderName(entry.title)) {
+          continue;
+        }
+        if (0 < MAX_DEPTH && !visited.has(entry.id)) {
+          visited.add(entry.id);
+          queue.push({
+            folderId: entry.id,
+            pathParts: [entry.title],
+            depth: 1
+          });
+        }
+      } else if (isSupportedImageFile(entry.title)) {
+        collectedFiles.push({
+          fileId: entry.id,
+          filename: entry.title,
+          pathParts: []
+        });
+      }
+    }
+  }
 
   while (queue.length > 0) {
     const batch = queue.splice(0, CONCURRENCY);
@@ -115,6 +163,9 @@ async function crawlDriveTree(rootFolderId) {
     for (const { node, entries } of results) {
       for (const entry of entries) {
         if (entry.isFolder) {
+          if (!isDigitalsMode && isDigitalsFolderName(entry.title)) {
+            continue;
+          }
           if (node.depth < MAX_DEPTH && !visited.has(entry.id)) {
             visited.add(entry.id);
             queue.push({
@@ -134,10 +185,11 @@ async function crawlDriveTree(rootFolderId) {
     }
   }
 
-  return collectedFiles;
+  return { collectedFiles, effectiveFolderId };
 }
 
-function buildDeliveryCatalog(folderId, collectedFiles) {
+function buildDeliveryCatalog(folderId, collectedFiles, mode = "delivery") {
+  const defaultSectionTitle = mode === "digitals" ? "Digitals & Polaroids" : "Final Edits";
   const toneCatalogMap = new Map();
   const looksMap = new Map();
   const gridsMap = new Map();
@@ -166,7 +218,7 @@ function buildDeliveryCatalog(folderId, collectedFiles) {
     }
 
     const effectiveTone = detectedTone || { key: "colour", label: "Colour", short: "COLOUR", order: 1 };
-    const lookTitle = lookSegments.length > 0 ? lookSegments.join(" · ") : "Final Edits";
+    const lookTitle = lookSegments.length > 0 ? lookSegments.join(" · ") : defaultSectionTitle;
     const lookKey = lookTitle.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "look-1";
     const isGrid = hasExplicitGridFolder || isGridFilename(file.filename);
 
@@ -421,19 +473,20 @@ export default async function handler(req, res) {
     }
 
     const rawFolder = parsedUrl.searchParams.get("folderId") || parsedUrl.searchParams.get("url") || "";
+    const mode = (parsedUrl.searchParams.get("mode") || "delivery").trim().toLowerCase() === "digitals" ? "digitals" : "delivery";
     const folderId = extractFolderId(rawFolder);
     if (!folderId) {
       return sendJson(res, 400, { error: "Missing or invalid Google Drive folder URL or folderId" });
     }
 
-    const collectedFiles = await crawlDriveTree(folderId);
+    const { collectedFiles, effectiveFolderId } = await crawlDriveTree(folderId, mode);
     if (!collectedFiles || collectedFiles.length === 0) {
       return sendJson(res, 404, {
         error: "No supported images found in that Google Drive folder. Check that sharing is set to 'Anyone with the link'."
       });
     }
 
-    const catalog = buildDeliveryCatalog(folderId, collectedFiles);
+    const catalog = buildDeliveryCatalog(effectiveFolderId, collectedFiles, mode);
     return sendJson(res, 200, catalog, "public, s-maxage=300, stale-while-revalidate=3600");
   } catch (err) {
     console.error("[gdrive-delivery] Error:", err);

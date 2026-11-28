@@ -3901,26 +3901,59 @@
     return { key: slug || "ver", label: words || rawClean, short: shortLabel };
   }
 
+  function isDigitalsFolderName(rawName) {
+    const s = String(rawName || "").trim();
+    if (!s) return false;
+    return /^(?:\d+[_\s.-]*)?(?:agency\s+|raw\s+|unedited\s+|client\s+)?(?:digitals?|polaroids?)(?:\s*(?:&|and|\+|\/|-)\s*(?:digitals?|polaroids?))?$/i.test(s);
+  }
+
   // Parse files recursively from a folder import (FileList or Drag-and-Drop)
   function parseFolderFilesIntoLooks(fileList) {
-    const images = Array.from(fileList).filter(f => {
+    const allCandidateImages = Array.from(fileList).filter(f => {
       if (f.name.startsWith(".") || f.name.startsWith("._") || f.name === ".DS_Store" || f.name === "Thumbs.db") {
         return false;
       }
       return f.type.startsWith("image/") || /\.(jpe?g|png|webp|avif|heic|tiff?)$/i.test(f.name);
     });
 
-    if (images.length === 0) return null;
+    if (allCandidateImages.length === 0) return null;
 
     // Check if there is a common root directory across the uploaded files
     const rootDirs = new Set();
-    images.forEach(f => {
+    allCandidateImages.forEach(f => {
       const relPath = f.customRelativePath || f.webkitRelativePath || f.name;
       const parts = relPath.split("/").map(p => p.trim()).filter(Boolean);
       if (parts.length >= 2) rootDirs.add(parts[0]);
     });
     const hasCommonRoot = rootDirs.size === 1;
     const commonRoot = hasCommonRoot ? Array.from(rootDirs)[0] : "";
+
+    // Automatically exclude any subfolder named Digitals / Polaroids so they stay out of Proofs & tones
+    let skippedDigitalsCount = 0;
+    const images = allCandidateImages.filter(f => {
+      const relPath = f.customRelativePath || f.webkitRelativePath || f.name;
+      const parts = relPath.split("/").map(p => p.trim()).filter(Boolean);
+      const folderSegments = parts.slice(hasCommonRoot ? 1 : 0, -1);
+      const inDigitalsSubfolder = folderSegments.some(seg => isDigitalsFolderName(seg))
+        || (folderSegments.length === 0 && hasCommonRoot && isDigitalsFolderName(commonRoot));
+      if (inDigitalsSubfolder) {
+        skippedDigitalsCount++;
+        return false;
+      }
+      return true;
+    });
+
+    if (images.length === 0) {
+      if (skippedDigitalsCount > 0) {
+        return {
+          shootTitle: commonRoot ? commonRoot.replace(/[_-]+/g, " ") : "",
+          clientName: "",
+          looks: [],
+          skippedDigitalsCount
+        };
+      }
+      return null;
+    }
 
     // Check if filename overlap exists across immediate subfolders
     const subfolderFiles = new Map();
@@ -4071,7 +4104,8 @@
     return {
       shootTitle: detectedShootTitle,
       clientName: clientSuggestion,
-      looks: constructedLooks
+      looks: constructedLooks,
+      skippedDigitalsCount
     };
   }
 
@@ -4476,7 +4510,7 @@
                 <div class="portal-folder-import-info">
                   <h4 class="portal-folder-import-title">Import Shoot Folder (Google Drive / Mac)</h4>
                   <p class="portal-folder-import-desc">
-                    Point directly to your shoot folder. The builder will automatically use your subfolder names for <strong>Look Sections</strong> (e.g. <em>Look 1 &middot; Studio</em>, <em>Look 2 &middot; Silk</em>) and link your <strong>Colour, Black &amp; White, and Faded</strong> versions!
+                    Point directly to your shoot folder. The builder will automatically use your subfolder names for <strong>Look Sections</strong> (e.g. <em>Look 1 &middot; Studio</em>, <em>Look 2 &middot; Silk</em>), link your <strong>Colour, Black &amp; White, and Faded</strong> versions, and skip any <strong>Digitals / Polaroids</strong> subfolder!
                   </p>
                   <div class="portal-folder-import-actions">
                     <button type="button" class="portal-folder-select-btn" id="portal-choose-folder-btn">
@@ -4868,12 +4902,13 @@
         if (driveHeroStatus) driveHeroStatus.textContent = "Loading Drive portraits...";
         if (loadDriveHeroBtn) loadDriveHeroBtn.disabled = true;
         try {
-          let data = deliveryCatalogCache[folderId];
+          const heroCacheKey = `${folderId}::delivery`;
+          let data = deliveryCatalogCache[heroCacheKey];
           if (!data) {
-            const res = await fetch(`/api/gdrive-delivery?folderId=${encodeURIComponent(folderId)}`);
+            const res = await fetch(`/api/gdrive-delivery?folderId=${encodeURIComponent(folderId)}&mode=delivery`);
             data = await res.json();
             if (!res.ok) throw new Error(data.error || "Unable to read Drive folder.");
-            deliveryCatalogCache[folderId] = data;
+            deliveryCatalogCache[heroCacheKey] = data;
           }
           const portraits = [];
           (data.looks || []).forEach(look => {
@@ -5195,6 +5230,10 @@
     async function processImportedFiles(filesList) {
       if (!filesList || filesList.length === 0) return;
       const parsed = parseFolderFilesIntoLooks(filesList);
+      if (parsed && (!parsed.looks || parsed.looks.length === 0) && parsed.skippedDigitalsCount > 0) {
+        alert(`That folder only contained Digitals / Polaroids (${parsed.skippedDigitalsCount} photos). Paste its Google Drive link into the Agency Digitals / Polaroids box above instead — it streams full resolution with zero R2 storage.`);
+        return;
+      }
       if (!parsed || !parsed.looks || parsed.looks.length === 0) {
         alert("No photos were found in the selected folder. Please ensure the folder contains image files (JPG, PNG, WebP).");
         return;
@@ -5237,7 +5276,10 @@
 
       builderState.looks = parsed.looks;
       const totalPhotos = parsed.looks.reduce((sum, l) => sum + (l.files ? l.files.length : 0), 0);
-      builderState.importSummary = `Imported ${parsed.looks.length} ${parsed.looks.length === 1 ? "Section" : "Sections/Looks"} with ${totalPhotos} photos and tone versions from your folder!`;
+      const digitalsSkipNote = parsed.skippedDigitalsCount > 0
+        ? ` (Automatically kept ${parsed.skippedDigitalsCount} Digitals/Polaroids ${parsed.skippedDigitalsCount === 1 ? "photo" : "photos"} separate from Proofs ✓)`
+        : "";
+      builderState.importSummary = `Imported ${parsed.looks.length} ${parsed.looks.length === 1 ? "Section" : "Sections/Looks"} with ${totalPhotos} photos and tone versions from your folder!${digitalsSkipNote}`;
 
       const listEl = container.querySelector("#builder-looks-list");
       if (listEl) {
@@ -5734,14 +5776,16 @@
       // For 0-proof standalone Digitals / Delivery shoots, auto-fetch the first Drive portrait as cover if none was uploaded
       if (totalFiles === 0 && !builderState.coverCustomFile && (!builderState.coverImage || builderState.coverImage.startsWith("blob:") || builderState.coverImage.startsWith("proofs/test-client/") || builderState.coverImage === "photos/splash/Bree Splash.jpg")) {
         const probeFolderId = digitalsFolderId || deliveryFolderId;
+        const probeMode = digitalsFolderId ? "digitals" : "delivery";
         if (probeFolderId) {
           try {
-            let probeCatalog = deliveryCatalogCache[probeFolderId];
+            const probeCacheKey = `${probeFolderId}::${probeMode}`;
+            let probeCatalog = deliveryCatalogCache[probeCacheKey];
             if (!probeCatalog) {
-              const probeRes = await fetch(`/api/gdrive-delivery?folderId=${encodeURIComponent(probeFolderId)}`);
+              const probeRes = await fetch(`/api/gdrive-delivery?folderId=${encodeURIComponent(probeFolderId)}&mode=${probeMode}`);
               if (probeRes.ok) {
                 probeCatalog = await probeRes.json();
-                deliveryCatalogCache[probeFolderId] = probeCatalog;
+                deliveryCatalogCache[probeCacheKey] = probeCatalog;
               }
             }
             if (probeCatalog && Array.isArray(probeCatalog.looks)) {
@@ -8818,14 +8862,16 @@
       return;
     }
 
-    let catalog = deliveryCatalogCache[folderId] || null;
+    const apiMode = isDigitalsMode ? "digitals" : "delivery";
+    const cacheKey = `${folderId}::${apiMode}`;
+    let catalog = deliveryCatalogCache[cacheKey] || null;
     if (!catalog) {
       try {
-        const res = await fetch(`/api/gdrive-delivery?folderId=${encodeURIComponent(folderId)}`);
+        const res = await fetch(`/api/gdrive-delivery?folderId=${encodeURIComponent(folderId)}&mode=${apiMode}`);
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || "Unable to load Google Drive folder.");
         catalog = data;
-        deliveryCatalogCache[folderId] = catalog;
+        deliveryCatalogCache[cacheKey] = catalog;
       } catch (err) {
         contentRoot.innerHTML = `
           <div class="portal-empty-state">
@@ -9208,6 +9254,7 @@
       const hasChapterNav = (catalog.looks.length > 1 || catalog.grids.length > 0);
       const heroItem = resolveHeroPortrait();
       const showStudioCustomizer = isPhotographer || shoot.id === "test-delivery";
+      const resolvedFolderUrl = (catalog && catalog.folderUrl) ? catalog.folderUrl : folderUrl;
 
       contentRoot.innerHTML = `
         ${showStudioCustomizer ? `
@@ -9254,8 +9301,8 @@
 
             <p class="portal-delivery-res-note">For Full Resolution images, please download the .ZIP file.</p>
 
-            ${folderUrl ? `
-              <a href="${escapeHtml(folderUrl)}" target="_blank" rel="noopener noreferrer" class="portal-delivery-drive-link">
+            ${resolvedFolderUrl ? `
+              <a href="${escapeHtml(resolvedFolderUrl)}" target="_blank" rel="noopener noreferrer" class="portal-delivery-drive-link">
                 Google Drive Archive (Full Folder) &nearr;
               </a>
             ` : ""}
