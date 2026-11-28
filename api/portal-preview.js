@@ -151,8 +151,8 @@ export default async function handler(req, res) {
     pageTitle = `${clientName}${shootTitle ? " · " + shootTitle : ""} — Final Retouched Delivery | Koray Hussein`;
     pageDesc = `Your final retouched portrait gallery is ready. View and download high-resolution photographs.`;
   } else if (isDigitals) {
-    pageTitle = `${clientName}${shootTitle ? " · " + shootTitle : ""} — Agency Digitals & Polaroids | Koray Hussein`;
-    pageDesc = `View and download your full-resolution agency digitals and polaroids.`;
+    pageTitle = `${clientName}${shootTitle ? " · " + shootTitle : ""} — Digitals | Koray Hussein`;
+    pageDesc = `View and download your full-resolution digitals.`;
   } else if (isAgency) {
     pageTitle = `${clientName}${shootTitle ? " · " + shootTitle : ""} — Agency & Casting Showcase | Koray Hussein`;
     pageDesc = `Agency and casting showcase for ${clientName}. View selections, looks, and portrait contact sheets.`;

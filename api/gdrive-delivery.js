@@ -189,7 +189,7 @@ async function crawlDriveTree(rootFolderId, mode = "delivery") {
 }
 
 function buildDeliveryCatalog(folderId, collectedFiles, mode = "delivery") {
-  const defaultSectionTitle = mode === "digitals" ? "Digitals & Polaroids" : "Final Edits";
+  const defaultSectionTitle = mode === "digitals" ? "Digitals" : "Final Edits";
   const toneCatalogMap = new Map();
   const looksMap = new Map();
   const gridsMap = new Map();

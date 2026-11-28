@@ -2587,8 +2587,8 @@
     return `
       <div class="portal-digitals-callout-bar" id="portal-digitals-callout-bar">
         <div class="portal-digitals-callout-copy">
-          <span class="portal-digitals-callout-badge">&#10022; Agency Digitals &amp; Polaroids</span>
-          <p class="portal-digitals-callout-text">View your full-resolution digitals &amp; polaroids, save straight to Camera Roll, or download the full .ZIP folder.</p>
+          <span class="portal-digitals-callout-badge">&#10022; Digitals</span>
+          <p class="portal-digitals-callout-text">View your full-resolution digitals, save straight to Camera Roll, or download the full .ZIP folder.</p>
         </div>
         <button type="button" class="portal-digitals-callout-btn" data-open-digitals="${escapeHtml(shoot.id)}">
           View &amp; Download Digitals &rarr;
@@ -2666,7 +2666,7 @@
 
     if (!hasProofs && hasDigitals && !(shoot.deliveryReady && hasDelivery)) {
       return [
-        "Full-resolution unedited agency digitals & polaroids",
+        "Full-resolution unedited digitals",
         "One-tap full-res .ZIP download or Save to Camera Roll",
         "Ready to share directly with agencies & casting directors"
       ];
@@ -2766,7 +2766,7 @@
     }
 
     if (hasDigitals) {
-      features.push("Includes full-resolution Agency Digitals & Polaroids downloads");
+      features.push("Includes full-resolution Digitals downloads");
     }
 
     return features;
@@ -2812,7 +2812,7 @@
 
     const splashFeatures = getShootSplashFeatures(shoot);
     const hasVariations = splashFeatures.some(f => /variation/i.test(f));
-    const splashKicker = isDigitalsSplash ? "AGENCY DIGITALS & POLAROIDS" : "PRIVATE PROOFING SUITE";
+    const splashKicker = isDigitalsSplash ? "DIGITALS" : "PRIVATE PROOFING SUITE";
     const splashCaptionSuffix = isDigitalsSplash ? "Digitals Suite" : "Selection Suite";
     const splashBtnLabel = isDigitalsSplash ? "View Digitals &rarr;" : "Enter Gallery &rarr;";
     const hintText = isDigitalsSplash
@@ -3304,8 +3304,8 @@
                         <button type="button" class="portal-card-btn is-secondary-btn" data-action="copy-splash" data-shoot-id="${s.id}" title="Copy shareable Client Splash Page URL">Copy Link &#128279;</button>
                         <button type="button" class="portal-card-btn is-subtle-btn" data-action="splash" data-shoot-id="${s.id}" title="Preview Client Splash Passcode Screen">Splash</button>
                         ${hasDigitalsLink ? `
-                          <button type="button" class="portal-card-btn is-digitals-btn" data-action="digitals" data-shoot-id="${s.id}" title="Open Client Digitals / Polaroids Page">&#10022; Digitals &rarr;</button>
-                          <button type="button" class="portal-card-btn is-secondary-btn" data-action="copy-digitals" data-shoot-id="${s.id}" title="Copy shareable Digitals / Polaroids URL">Copy Digitals Link &#128279;</button>
+                          <button type="button" class="portal-card-btn is-digitals-btn" data-action="digitals" data-shoot-id="${s.id}" title="Open Client Digitals Page">&#10022; Digitals &rarr;</button>
+                          <button type="button" class="portal-card-btn is-secondary-btn" data-action="copy-digitals" data-shoot-id="${s.id}" title="Copy shareable Digitals URL">Copy Digitals Link &#128279;</button>
                         ` : ""}
                         ${hasDeliveryLink ? `
                           <button type="button" class="portal-card-btn is-delivery-btn" data-action="delivery" data-shoot-id="${s.id}" title="Open Final Retouched Delivery Page">&#10022; Final Delivery &rarr;</button>
@@ -4379,13 +4379,13 @@
 
               <div class="portal-builder-digitals-box">
                 <div class="portal-form-group" style="margin-bottom: 12px;">
-                  <label class="portal-form-label" for="builder-digitals-drive-url">Agency Digitals / Polaroids &mdash; Google Drive Folder Link (Optional)</label>
+                  <label class="portal-form-label" for="builder-digitals-drive-url">Digitals &mdash; Google Drive Folder Link (Optional)</label>
                   <input type="url" id="builder-digitals-drive-url" class="portal-form-input" placeholder="https://drive.google.com/drive/folders/... (set sharing to Anyone with the link)" value="${escapeHtml(builderState.digitalsDriveUrl || "")}">
-                  <span class="portal-form-help">Streams full-resolution unedited digitals/polaroids directly on korayhussein.com with .ZIP &amp; Camera Roll download buttons (uses zero R2 storage). Adds a Digitals link inside Proofing/Agency views &mdash; or leave Proofs empty for a standalone Digitals delivery page.</span>
+                  <span class="portal-form-help">Streams full-resolution unedited digitals directly on korayhussein.com with .ZIP &amp; Camera Roll download buttons (uses zero R2 storage). Adds a Digitals link inside Proofing/Agency views &mdash; or leave Proofs empty for a standalone Digitals delivery page.</span>
                 </div>
                 <div class="portal-form-group" style="margin-bottom: 0;">
                   <label class="portal-form-label" for="builder-digitals-heading">Digitals Page Heading (Optional)</label>
-                  <input type="text" id="builder-digitals-heading" class="portal-form-input" placeholder="agency digitals &amp; polaroids (defaults to client name)" value="${escapeHtml(builderState.digitalsHeading || "")}">
+                  <input type="text" id="builder-digitals-heading" class="portal-form-input" placeholder="digitals (defaults to client name)" value="${escapeHtml(builderState.digitalsHeading || "")}">
                 </div>
               </div>
 
@@ -4510,7 +4510,7 @@
                 <div class="portal-folder-import-info">
                   <h4 class="portal-folder-import-title">Import Shoot Folder (Google Drive / Mac)</h4>
                   <p class="portal-folder-import-desc">
-                    Point directly to your shoot folder. The builder will automatically use your subfolder names for <strong>Look Sections</strong> (e.g. <em>Look 1 &middot; Studio</em>, <em>Look 2 &middot; Silk</em>), link your <strong>Colour, Black &amp; White, and Faded</strong> versions, and skip any <strong>Digitals / Polaroids</strong> subfolder!
+                    Point directly to your shoot folder. The builder will automatically use your subfolder names for <strong>Look Sections</strong> (e.g. <em>Look 1 &middot; Studio</em>, <em>Look 2 &middot; Silk</em>), link your <strong>Colour, Black &amp; White, and Faded</strong> versions, and skip any <strong>Digitals</strong> subfolder!
                   </p>
                   <div class="portal-folder-import-actions">
                     <button type="button" class="portal-folder-select-btn" id="portal-choose-folder-btn">
@@ -5231,7 +5231,7 @@
       if (!filesList || filesList.length === 0) return;
       const parsed = parseFolderFilesIntoLooks(filesList);
       if (parsed && (!parsed.looks || parsed.looks.length === 0) && parsed.skippedDigitalsCount > 0) {
-        alert(`That folder only contained Digitals / Polaroids (${parsed.skippedDigitalsCount} photos). Paste its Google Drive link into the Agency Digitals / Polaroids box above instead — it streams full resolution with zero R2 storage.`);
+        alert(`That folder only contained Digitals (${parsed.skippedDigitalsCount} photos). Paste its Google Drive link into the Digitals box above instead — it streams full resolution with zero R2 storage.`);
         return;
       }
       if (!parsed || !parsed.looks || parsed.looks.length === 0) {
@@ -5277,7 +5277,7 @@
       builderState.looks = parsed.looks;
       const totalPhotos = parsed.looks.reduce((sum, l) => sum + (l.files ? l.files.length : 0), 0);
       const digitalsSkipNote = parsed.skippedDigitalsCount > 0
-        ? ` (Automatically kept ${parsed.skippedDigitalsCount} Digitals/Polaroids ${parsed.skippedDigitalsCount === 1 ? "photo" : "photos"} separate from Proofs ✓)`
+        ? ` (Automatically kept ${parsed.skippedDigitalsCount} ${parsed.skippedDigitalsCount === 1 ? "Digital" : "Digitals"} separate from Proofs ✓)`
         : "";
       builderState.importSummary = `Imported ${parsed.looks.length} ${parsed.looks.length === 1 ? "Section" : "Sections/Looks"} with ${totalPhotos} photos and tone versions from your folder!${digitalsSkipNote}`;
 
@@ -6041,7 +6041,7 @@
               <button type="button" class="portal-edit-setup-nav-btn" id="portal-edit-setup-btn" title="Edit gallery setup and tone names">&#9998; Edit Setup</button>
             ` : ""}
             ${hasShootDigitals(shoot) ? `
-              <button type="button" class="portal-top-digitals-pill" data-open-digitals="${escapeHtml(shoot.id)}" title="View &amp; Download Full-Resolution Digitals / Polaroids">&#10022; Digitals / Polaroids</button>
+              <button type="button" class="portal-top-digitals-pill" data-open-digitals="${escapeHtml(shoot.id)}" title="View &amp; Download Full-Resolution Digitals">&#10022; Digitals</button>
             ` : ""}
             <div class="portal-shoot-tag-pill ${isAgency ? "is-agency-mode" : ""} ${(isAgency ? agencyCount > 0 : isSubmitted) ? "is-submitted" : ""}">
               <span class="portal-status-dot"></span>
@@ -7682,7 +7682,7 @@
           </button>
           <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
             ${hasShootDigitals(shoot) ? `
-              <button type="button" class="portal-top-digitals-pill" data-open-digitals="${escapeHtml(shoot.id)}">&#10022; Digitals / Polaroids</button>
+              <button type="button" class="portal-top-digitals-pill" data-open-digitals="${escapeHtml(shoot.id)}">&#10022; Digitals</button>
             ` : ""}
             <div class="portal-review-quota-pill ${isSubmitted ? "is-submitted" : ""}" id="review-quota-pill">
               <span class="portal-status-dot"></span>
@@ -8762,17 +8762,17 @@
     const backToAgency = isAgencyView();
 
     const kickerText = isDigitalsMode
-      ? "AGENCY DIGITALS &amp; POLAROIDS &middot; FULL RESOLUTION"
+      ? "DIGITALS &middot; FULL RESOLUTION"
       : "FINAL RETOUCHED COLLECTION";
     const pillText = isDigitalsMode
-      ? "Digitals &amp; Polaroids"
+      ? "Digitals"
       : "Final Retouched Collection";
     const fallbackHeading = isDigitalsMode
-      ? (shoot.digitalsHeading || shoot.clientName || "agency digitals & polaroids")
+      ? (shoot.digitalsHeading || shoot.clientName || "digitals")
       : (shoot.deliveryHeading || shoot.clientName || "final collection");
     const countNounSingular = isDigitalsMode ? "Full-Resolution Digital" : "Retouched Portrait";
     const countNounPlural = isDigitalsMode ? "Full-Resolution Digitals" : "Retouched Portraits";
-    const zipSuffix = isDigitalsMode ? "digitals-polaroids" : "all-edits";
+    const zipSuffix = isDigitalsMode ? "digitals" : "all-edits";
 
     container.innerHTML = `
       <div class="portal-delivery-wrap">
@@ -8782,7 +8782,7 @@
           </button>
           <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
             ${hasProofs ? `<button type="button" class="portal-back-btn" id="delivery-proofs-btn">${backToAgency ? "&larr; Agency View" : "View Proofs"}</button>` : ""}
-            ${(!isDigitalsMode && hasDigitals) ? `<button type="button" class="portal-top-digitals-pill" id="delivery-switch-digitals-btn">&#10022; Digitals / Polaroids</button>` : ""}
+            ${(!isDigitalsMode && hasDigitals) ? `<button type="button" class="portal-top-digitals-pill" id="delivery-switch-digitals-btn">&#10022; Digitals</button>` : ""}
             ${(isDigitalsMode && hasDelivery && shoot.deliveryReady) ? `<button type="button" class="portal-top-digitals-pill" id="delivery-switch-final-btn">&#10022; Retouched Gallery</button>` : ""}
             <span class="portal-review-quota-pill is-submitted">
               <span class="portal-status-dot"></span>
@@ -8801,7 +8801,7 @@
           </header>
           <div class="portal-delivery-loading">
             <div class="portal-delivery-spinner"></div>
-            <p>${isDigitalsMode ? "Loading Digitals & Polaroids from Google Drive..." : "Organising Looks, Tone Variations &amp; Grid Layouts from Google Drive..."}</p>
+            <p>${isDigitalsMode ? "Loading Digitals from Google Drive..." : "Organising Looks, Tone Variations &amp; Grid Layouts from Google Drive..."}</p>
           </div>
         </div>
       </div>
@@ -8855,7 +8855,7 @@
     if (!folderId) {
       contentRoot.innerHTML = `
         <div class="portal-empty-state">
-          <p class="portal-empty-title">${isDigitalsMode ? "No Digitals / Polaroids Google Drive folder linked yet." : "No Google Drive delivery folder linked yet."}</p>
+          <p class="portal-empty-title">${isDigitalsMode ? "No Digitals Google Drive folder linked yet." : "No Google Drive delivery folder linked yet."}</p>
           <p class="portal-empty-desc">${isDigitalsMode ? "Add a Digitals Google Drive folder link in Edit Shoot Setup to activate this page." : "Add a Google Drive folder link in Edit Shoot Setup to activate Final Delivery."}</p>
         </div>
       `;
@@ -8885,7 +8885,7 @@
     }
 
     if (isDigitalsMode && catalog) {
-      const normalizeDigitalsTitle = (t) => (!t || /^final\s+edits?$/i.test(String(t).trim())) ? "Digitals & Polaroids" : String(t).trim();
+      const normalizeDigitalsTitle = (t) => (!t || /^(?:final\s+edits?|digitals\s*&?\s*polaroids?)$/i.test(String(t).trim())) ? "Digitals" : String(t).trim();
       (catalog.looks || []).forEach(lk => {
         lk.title = normalizeDigitalsTitle(lk.title);
         (lk.items || []).forEach(it => {
@@ -9303,7 +9303,7 @@
             <div class="portal-delivery-customizer-row">
               <div class="portal-delivery-customizer-field">
                 <label class="portal-delivery-customizer-label" for="delivery-custom-heading-input">Heading Text</label>
-                <input type="text" id="delivery-custom-heading-input" class="portal-delivery-customizer-input" placeholder="${isDigitalsMode ? "agency digitals & polaroids (or client name)" : "final collection (or client name)"}" value="${escapeHtml(customHeading)}">
+                <input type="text" id="delivery-custom-heading-input" class="portal-delivery-customizer-input" placeholder="${isDigitalsMode ? "digitals (or client name)" : "final collection (or client name)"}" value="${escapeHtml(customHeading)}">
               </div>
               <div class="portal-delivery-customizer-actions">
                 <button type="button" class="portal-delivery-mini-btn is-gold-outline" id="delivery-toggle-hero-picker-btn">Pick Top Image &darr;</button>
@@ -9461,7 +9461,7 @@
       if (customHeadingInput && mainHeadingEl) {
         customHeadingInput.addEventListener("input", () => {
           customHeading = customHeadingInput.value;
-          mainHeadingEl.textContent = customHeading.trim() || (isDigitalsMode ? "agency digitals & polaroids" : "final collection");
+          mainHeadingEl.textContent = customHeading.trim() || (isDigitalsMode ? "digitals" : "final collection");
           persistDeliveryCustomization();
           if (customStatusEl) customStatusEl.textContent = "Saved ✓";
         });
@@ -9494,7 +9494,7 @@
           if (current) {
             window.openLightbox([{
               src: current.fullPreviewUrl,
-              model: (isDigitalsMode && catalog.looks.length <= 1) ? (shoot.clientName || "Digitals & Polaroids") : current.lookTitle,
+              model: (isDigitalsMode && catalog.looks.length <= 1) ? (shoot.clientName || "Digitals") : current.lookTitle,
               movie: `${current.title} (${current.toneLabel})`
             }], 0);
           }
@@ -9526,7 +9526,7 @@
         if (btn) {
           btn.addEventListener("click", () => {
             const items = collectVisibleDownloadItems(catalog.looks, true, "active-tones");
-            handleCameraRollSave(items, btn, customHeading || shoot.shootTitle || (isDigitalsMode ? "Digitals & Polaroids" : "All Final Edits"));
+            handleCameraRollSave(items, btn, customHeading || shoot.shootTitle || (isDigitalsMode ? "Digitals" : "All Final Edits"));
           });
         }
       });
@@ -9677,7 +9677,7 @@
                   lookId: lk.id,
                   filename: it.filename,
                   src: v.fullPreviewUrl,
-                  model: (isDigitalsMode && catalog.looks.length <= 1) ? (shoot.clientName || "Digitals & Polaroids") : lk.title,
+                  model: (isDigitalsMode && catalog.looks.length <= 1) ? (shoot.clientName || "Digitals") : lk.title,
                   movie: `${it.title} (${v.toneLabel})`
                 });
               });
