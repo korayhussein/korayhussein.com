@@ -8783,7 +8783,7 @@
           <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
             ${hasProofs ? `<button type="button" class="portal-back-btn" id="delivery-proofs-btn">${backToAgency ? "&larr; Agency View" : "View Proofs"}</button>` : ""}
             ${(!isDigitalsMode && hasDigitals) ? `<button type="button" class="portal-top-digitals-pill" id="delivery-switch-digitals-btn">&#10022; Digitals / Polaroids</button>` : ""}
-            ${(isDigitalsMode && hasDelivery && (shoot.deliveryReady || isPhotographer)) ? `<button type="button" class="portal-top-digitals-pill" id="delivery-switch-final-btn">&#10022; Final Edits</button>` : ""}
+            ${(isDigitalsMode && hasDelivery && shoot.deliveryReady) ? `<button type="button" class="portal-top-digitals-pill" id="delivery-switch-final-btn">&#10022; Retouched Gallery</button>` : ""}
             <span class="portal-review-quota-pill is-submitted">
               <span class="portal-status-dot"></span>
               ${pillText}
@@ -8867,7 +8867,7 @@
     let catalog = deliveryCatalogCache[cacheKey] || null;
     if (!catalog) {
       try {
-        const res = await fetch(`/api/gdrive-delivery?folderId=${encodeURIComponent(folderId)}&mode=${apiMode}`);
+        const res = await fetch(`/api/gdrive-delivery?folderId=${encodeURIComponent(folderId)}&mode=${apiMode}&v=2`);
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || "Unable to load Google Drive folder.");
         catalog = data;
@@ -8882,6 +8882,19 @@
         `;
         return;
       }
+    }
+
+    if (isDigitalsMode && catalog) {
+      const normalizeDigitalsTitle = (t) => (!t || /^final\s+edits?$/i.test(String(t).trim())) ? "Digitals & Polaroids" : String(t).trim();
+      (catalog.looks || []).forEach(lk => {
+        lk.title = normalizeDigitalsTitle(lk.title);
+        (lk.items || []).forEach(it => {
+          it.lookTitle = normalizeDigitalsTitle(it.lookTitle);
+        });
+      });
+      (catalog.grids || []).forEach(gr => {
+        gr.lookTitle = normalizeDigitalsTitle(gr.lookTitle);
+      });
     }
 
     const customStorageKey = isDigitalsMode ? `kh_digitals_custom_${shoot.id}` : `kh_delivery_custom_${shoot.id}`;
@@ -9195,43 +9208,70 @@
       const activeTone = getLookActiveTone(look);
       const hasMultiTones = look.tones && look.tones.length > 1;
       const activeToneObj = hasMultiTones ? look.tones.find(t => t.key === activeTone) : null;
+      const hasMultiDigitalsGroups = isDigitalsMode && (catalog.looks && catalog.looks.length > 1);
+      const isSingleFlatDigitals = isDigitalsMode && !hasMultiDigitalsGroups;
+
+      let sectionHeaderHtml = "";
+      if (isSingleFlatDigitals) {
+        if (hasMultiTones) {
+          sectionHeaderHtml = `
+            <div class="portal-delivery-section-header">
+              <div class="portal-delivery-section-meta-col">
+                <span class="portal-delivery-section-meta">${visibleItems.length} ${visibleItems.length === 1 ? "Digital" : "Digitals"}${activeToneObj ? ` &middot; ${escapeHtml(activeToneObj.label)}` : ""}</span>
+                <div class="portal-delivery-look-tones" role="group" aria-label="Digitals tone versions">
+                  ${look.tones.map(t => `
+                    <button type="button" class="portal-delivery-pill ${activeTone === t.key ? "is-active" : ""}" data-look-tone-filter="${look.id}" data-tone="${t.key}">
+                      ${escapeHtml(t.label)}
+                    </button>
+                  `).join("")}
+                </div>
+              </div>
+            </div>
+          `;
+        }
+      } else {
+        sectionHeaderHtml = `
+          <div class="portal-delivery-section-header">
+            <div class="portal-delivery-section-meta-col">
+              ${isDigitalsMode ? "" : `<span class="portal-delivery-section-kicker">LOOK ${String(lIdx + 1).padStart(2, "0")}</span>`}
+              <h2 class="portal-delivery-section-title">${escapeHtml(look.title)}</h2>
+              <span class="portal-delivery-section-meta">${visibleItems.length} ${visibleItems.length === 1 ? (isDigitalsMode ? "Digital" : "Portrait") : (isDigitalsMode ? "Digitals" : "Portraits")}${activeToneObj ? ` &middot; ${escapeHtml(activeToneObj.label)}` : ""}</span>
+              ${hasMultiTones ? `
+                <div class="portal-delivery-look-tones" role="group" aria-label="${escapeHtml(look.title)} tone versions">
+                  ${look.tones.map(t => `
+                    <button type="button" class="portal-delivery-pill ${activeTone === t.key ? "is-active" : ""}" data-look-tone-filter="${look.id}" data-tone="${t.key}">
+                      ${escapeHtml(t.label)}
+                    </button>
+                  `).join("")}
+                </div>
+              ` : ""}
+            </div>
+            <div class="portal-delivery-section-actions">
+              <button type="button" class="portal-delivery-mini-btn" data-look-zip="${look.id}">${isDigitalsMode ? "&darr; Download .ZIP (Full Res)" : "&darr; Look .ZIP (Full Res)"}</button>
+              <button type="button" class="portal-delivery-mini-btn is-gold-outline" data-look-save="${look.id}">${isDigitalsMode ? "Save Set (High Res)" : "Save Look (High Res)"}</button>
+            </div>
+          </div>
+        `;
+      }
 
       return `
-        <div class="portal-delivery-section-header">
-          <div class="portal-delivery-section-meta-col">
-            <span class="portal-delivery-section-kicker">LOOK ${String(lIdx + 1).padStart(2, "0")}</span>
-            <h2 class="portal-delivery-section-title">${escapeHtml(look.title)}</h2>
-            <span class="portal-delivery-section-meta">${visibleItems.length} ${visibleItems.length === 1 ? "Portrait" : "Portraits"}${activeToneObj ? ` &middot; ${escapeHtml(activeToneObj.label)}` : ""}</span>
-            ${hasMultiTones ? `
-              <div class="portal-delivery-look-tones" role="group" aria-label="${escapeHtml(look.title)} tone versions">
-                ${look.tones.map(t => `
-                  <button type="button" class="portal-delivery-pill ${activeTone === t.key ? "is-active" : ""}" data-look-tone-filter="${look.id}" data-tone="${t.key}">
-                    ${escapeHtml(t.label)}
-                  </button>
-                `).join("")}
-              </div>
-            ` : ""}
-          </div>
-          <div class="portal-delivery-section-actions">
-            <button type="button" class="portal-delivery-mini-btn" data-look-zip="${look.id}">&darr; Look .ZIP (Full Res)</button>
-            <button type="button" class="portal-delivery-mini-btn is-gold-outline" data-look-save="${look.id}">Save Look (High Res)</button>
-          </div>
-        </div>
+        ${sectionHeaderHtml}
 
         <div class="portal-delivery-grid">
           ${visibleItems.map(item => {
             const curToneKey = resolveItemTone(item, look);
             const v = item.versions[curToneKey] || item.versions[Object.keys(item.versions)[0]];
             const dlUrl = resolveOriginalUrl(v);
+            const itemContextLabel = isSingleFlatDigitals ? "Digitals" : look.title;
             return `
               <article class="portal-delivery-card" data-look-id="${look.id}" data-filename="${escapeHtml(item.filename)}">
                 <div class="portal-delivery-img-wrap" data-kind="portrait" data-look-id="${look.id}" data-filename="${escapeHtml(item.filename)}">
-                  <img src="${v.previewUrl}" alt="${escapeHtml(look.title)} · ${escapeHtml(item.filename)}" class="portal-delivery-img" loading="lazy" decoding="async">
+                  <img src="${v.previewUrl}" alt="${escapeHtml(itemContextLabel)} · ${escapeHtml(item.filename)}" class="portal-delivery-img" loading="lazy" decoding="async">
                 </div>
                 <div class="portal-delivery-card-footer">
                   <div class="portal-delivery-card-top">
                     <span class="portal-delivery-card-fn">${escapeHtml(item.title)}</span>
-                    <button type="button" class="portal-delivery-fullres-link" data-card-save="1" data-file-id="${v.fileId}" data-original-url="${escapeHtml(dlUrl)}" data-filename="${escapeHtml(item.filename)}" data-tone="${escapeHtml(v.toneLabel)}" data-look="${escapeHtml(look.title)}" title="Save Full-Res to Camera Roll / Download" aria-label="Download photo">Save &darr;</button>
+                    <button type="button" class="portal-delivery-fullres-link" data-card-save="1" data-file-id="${v.fileId}" data-original-url="${escapeHtml(dlUrl)}" data-filename="${escapeHtml(item.filename)}" data-tone="${escapeHtml(v.toneLabel)}" data-look="${escapeHtml(itemContextLabel)}" title="Save Full-Res to Camera Roll / Download" aria-label="Download photo">Save &darr;</button>
                   </div>
                   ${item.toneKeys.length > 1 ? `
                     <div class="portal-delivery-card-tones">
@@ -9271,12 +9311,15 @@
               </div>
             </div>
             <div class="portal-delivery-hero-picker-drawer" id="delivery-hero-picker-drawer" style="display: none;">
-              ${heroCandidates.map(c => `
-                <button type="button" class="portal-builder-hero-option ${(heroItem && heroItem.fileId === c.fileId) ? "is-selected" : ""}" data-set-hero-file-id="${escapeHtml(c.fileId)}" title="${escapeHtml(c.lookTitle)} · ${escapeHtml(c.title)}">
-                  <img src="${escapeHtml(c.previewUrl)}" alt="${escapeHtml(c.title)}" loading="lazy">
-                  <span>${escapeHtml(c.lookTitle)} &middot; ${escapeHtml(c.title)}</span>
-                </button>
-              `).join("")}
+              ${heroCandidates.map(c => {
+                const pickerLabel = (isDigitalsMode && catalog.looks.length <= 1) ? c.title : `${c.lookTitle} · ${c.title}`;
+                return `
+                  <button type="button" class="portal-builder-hero-option ${(heroItem && heroItem.fileId === c.fileId) ? "is-selected" : ""}" data-set-hero-file-id="${escapeHtml(c.fileId)}" title="${escapeHtml(pickerLabel)}">
+                    <img src="${escapeHtml(c.previewUrl)}" alt="${escapeHtml(c.title)}" loading="lazy">
+                    <span>${escapeHtml(pickerLabel)}</span>
+                  </button>
+                `;
+              }).join("")}
             </div>
           </div>
         ` : ""}
@@ -9310,8 +9353,8 @@
 
           ${heroItem ? `
             <div class="portal-delivery-hero-media" id="delivery-hero-media-trigger" title="Click to view full screen">
-              <img id="delivery-hero-img" src="${escapeHtml(heroItem.fullPreviewUrl || heroItem.previewUrl)}" alt="${escapeHtml(customHeading || "final collection")}" class="portal-delivery-hero-img" loading="eager" decoding="async">
-              <span class="portal-delivery-hero-caption" id="delivery-hero-caption">${escapeHtml(heroItem.lookTitle)} &middot; ${escapeHtml(heroItem.title)}</span>
+              <img id="delivery-hero-img" src="${escapeHtml(heroItem.fullPreviewUrl || heroItem.previewUrl)}" alt="${escapeHtml(customHeading || fallbackHeading)}" class="portal-delivery-hero-img" loading="eager" decoding="async">
+              <span class="portal-delivery-hero-caption" id="delivery-hero-caption">${escapeHtml((isDigitalsMode && catalog.looks.length <= 1) ? heroItem.title : `${heroItem.lookTitle} · ${heroItem.title}`)}</span>
             </div>
           ` : ""}
         </section>
@@ -9322,7 +9365,7 @@
             <div class="portal-delivery-jump-pills">
               ${catalog.looks.map((l, idx) => `
                 <a href="#delivery-look-${l.id}" class="portal-delivery-jump-pill" data-target="delivery-look-${l.id}">
-                  0${idx + 1} &middot; ${escapeHtml(l.title)}
+                  ${isDigitalsMode ? escapeHtml(l.title) : `0${idx + 1} &middot; ${escapeHtml(l.title)}`}
                 </a>
               `).join("")}
               ${catalog.grids.length > 0 ? `
@@ -9437,7 +9480,7 @@
             if (!chosen) return;
             customHeroFileId = chosen.fileId;
             if (heroImgEl) heroImgEl.src = chosen.fullPreviewUrl || chosen.previewUrl;
-            if (heroCaptionEl) heroCaptionEl.textContent = `${chosen.lookTitle} · ${chosen.title}`;
+            if (heroCaptionEl) heroCaptionEl.textContent = (isDigitalsMode && catalog.looks.length <= 1) ? chosen.title : `${chosen.lookTitle} · ${chosen.title}`;
             heroPickerDrawer.querySelectorAll("[data-set-hero-file-id]").forEach(b => b.classList.toggle("is-selected", b === btn));
             persistDeliveryCustomization();
             if (customStatusEl) customStatusEl.textContent = "Top image updated ✓";
@@ -9451,7 +9494,7 @@
           if (current) {
             window.openLightbox([{
               src: current.fullPreviewUrl,
-              model: current.lookTitle,
+              model: (isDigitalsMode && catalog.looks.length <= 1) ? (shoot.clientName || "Digitals & Polaroids") : current.lookTitle,
               movie: `${current.title} (${current.toneLabel})`
             }], 0);
           }
@@ -9596,7 +9639,7 @@
           const fId = saveBtn.dataset.fileId;
           const fn = saveBtn.dataset.filename || "photo.jpg";
           const toneLab = saveBtn.dataset.tone || "Colour";
-          const lookLab = saveBtn.dataset.look || "Edit";
+          const lookLab = saveBtn.dataset.look || (isDigitalsMode ? "Digitals" : "Edit");
           const safeTone = toneLab.replace(/[^a-zA-Z0-9]+/g, "-");
           const ext = (fn.match(/(\.[^.]+)$/) || [null, ".jpg"])[1];
           const stem = fn.replace(/\.[^.]+$/, "");
@@ -9634,7 +9677,7 @@
                   lookId: lk.id,
                   filename: it.filename,
                   src: v.fullPreviewUrl,
-                  model: lk.title,
+                  model: (isDigitalsMode && catalog.looks.length <= 1) ? (shoot.clientName || "Digitals & Polaroids") : lk.title,
                   movie: `${it.title} (${v.toneLabel})`
                 });
               });
