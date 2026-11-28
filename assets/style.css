@@ -19058,3 +19058,286 @@ body:has(.portal-shoot-splash) .theme-toggle-btn {
   border: 1px dashed var(--border);
   border-radius: 6px;
 }
+
+/* =========================================================================
+   Client Portal — Agency Digitals / Polaroids & Dashboard Archive
+   ========================================================================= */
+
+.portal-top-digitals-pill {
+  background: rgba(209, 180, 140, 0.14);
+  border: 1px solid rgba(209, 180, 140, 0.5);
+  color: #e6cca8;
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  padding: 7px 14px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: all 0.2s var(--ease);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.portal-top-digitals-pill:hover {
+  background: #d1b48c;
+  border-color: #d1b48c;
+  color: #0b0b0b;
+  transform: translateY(-1px);
+}
+
+[data-theme="light"] .portal-top-digitals-pill {
+  background: rgba(154, 118, 60, 0.12);
+  border-color: rgba(154, 118, 60, 0.45);
+  color: #7c5c28;
+}
+
+[data-theme="light"] .portal-top-digitals-pill:hover {
+  background: #8d6d38;
+  border-color: #8d6d38;
+  color: #ffffff;
+}
+
+.portal-digitals-callout-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin: 0 auto 20px;
+  padding: 16px 20px;
+  border-radius: 10px;
+  background: rgba(209, 180, 140, 0.08);
+  border: 1px solid rgba(209, 180, 140, 0.35);
+}
+
+.portal-digitals-callout-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  flex: 1 1 320px;
+}
+
+.portal-digitals-callout-badge {
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #e6cca8;
+}
+
+.portal-digitals-callout-text {
+  margin: 0;
+  font-family: var(--font-sans);
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--text);
+}
+
+.portal-digitals-callout-btn {
+  background: #d1b48c;
+  color: #0b0b0b;
+  border: 1px solid #d1b48c;
+  border-radius: 6px;
+  padding: 11px 18px;
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  transition: all 0.2s var(--ease);
+  white-space: nowrap;
+}
+
+.portal-digitals-callout-btn:hover {
+  background: #e6cca8;
+  border-color: #e6cca8;
+  transform: translateY(-1px);
+}
+
+[data-theme="light"] .portal-digitals-callout-bar {
+  background: rgba(181, 146, 86, 0.1);
+  border-color: rgba(154, 118, 60, 0.35);
+}
+
+[data-theme="light"] .portal-digitals-callout-badge {
+  color: #7c5c28;
+}
+
+[data-theme="light"] .portal-digitals-callout-btn {
+  background: #8d6d38;
+  border-color: #8d6d38;
+  color: #ffffff;
+}
+
+[data-theme="light"] .portal-digitals-callout-btn:hover {
+  background: #735729;
+  border-color: #735729;
+}
+
+.portal-builder-digitals-box {
+  margin-top: 18px;
+  padding: 16px;
+  border: 1px solid rgba(209, 180, 140, 0.32);
+  border-radius: 10px;
+  background: rgba(209, 180, 140, 0.05);
+}
+
+.portal-admin-archive-btn {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 0 14px;
+  height: 32px;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: all 0.2s var(--ease);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  box-sizing: border-box;
+  line-height: 1;
+}
+
+.portal-admin-archive-btn:hover {
+  background: rgba(209, 180, 140, 0.14);
+  border-color: #d1b48c;
+  color: #e6cca8;
+  transform: translateY(-1px);
+}
+
+.portal-admin-archive-btn.is-active {
+  background: rgba(209, 180, 140, 0.2);
+  border-color: #d1b48c;
+  color: #e6cca8;
+}
+
+[data-theme="light"] .portal-admin-archive-btn {
+  background: rgba(0, 0, 0, 0.04);
+  border-color: rgba(0, 0, 0, 0.18);
+  color: var(--text);
+}
+
+[data-theme="light"] .portal-admin-archive-btn.is-active {
+  background: rgba(154, 118, 60, 0.16);
+  border-color: #8d6d38;
+  color: #7c5c28;
+}
+
+.portal-archive-mode-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin: 14px 0 6px;
+  padding: 14px 18px;
+  border-radius: 8px;
+  background: rgba(209, 180, 140, 0.08);
+  border: 1px solid rgba(209, 180, 140, 0.3);
+}
+
+.portal-archive-mode-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1 1 360px;
+}
+
+.portal-archive-mode-copy strong {
+  font-family: var(--font-sans);
+  font-size: 13px;
+  color: #e6cca8;
+  letter-spacing: 0.03em;
+}
+
+.portal-archive-mode-copy span {
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  color: var(--text-muted);
+  line-height: 1.45;
+}
+
+[data-theme="light"] .portal-archive-mode-copy strong {
+  color: #7c5c28;
+}
+
+.portal-shoot-archived-pill {
+  position: absolute;
+  bottom: 10px;
+  left: 10px;
+  z-index: 3;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(14, 14, 14, 0.85);
+  border: 1px solid rgba(209, 180, 140, 0.55);
+  color: #e6cca8;
+  font-family: var(--font-sans);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  backdrop-filter: blur(6px);
+}
+
+.portal-shoot-card.is-archived-card {
+  border-color: rgba(209, 180, 140, 0.35);
+}
+
+.portal-archive-gallery-btn:hover {
+  border-color: #d1b48c;
+  color: #e6cca8;
+}
+
+.portal-archive-gallery-btn.is-unarchive {
+  border-color: rgba(209, 180, 140, 0.45);
+  color: #e6cca8;
+  background: rgba(209, 180, 140, 0.1);
+}
+
+.portal-archive-gallery-btn.is-unarchive:hover {
+  background: #d1b48c;
+  color: #0b0b0b;
+}
+
+.portal-card-actions-grid .portal-card-btn.is-digitals-btn {
+  background: rgba(209, 180, 140, 0.14);
+  border: 1px solid rgba(209, 180, 140, 0.5);
+  color: #e6cca8;
+}
+
+.portal-card-actions-grid .portal-card-btn.is-digitals-btn:hover {
+  background: #d1b48c;
+  border-color: #d1b48c;
+  color: #0b0b0b;
+  transform: translateY(-1px);
+}
+
+[data-theme="light"] .portal-card-actions-grid .portal-card-btn.is-digitals-btn {
+  border-color: rgba(145, 110, 56, 0.45);
+  background: rgba(181, 146, 86, 0.12);
+  color: #7c5c28;
+}
+
+[data-theme="light"] .portal-card-actions-grid .portal-card-btn.is-digitals-btn:hover {
+  background: #8d6d38;
+  border-color: #8d6d38;
+  color: #ffffff;
+}
+
+@media (max-width: 640px) {
+  .portal-digitals-callout-bar {
+    padding: 14px 16px;
+  }
+  .portal-digitals-callout-btn {
+    width: 100%;
+    text-align: center;
+  }
+}

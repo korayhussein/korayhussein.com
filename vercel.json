@@ -14,6 +14,10 @@
       "destination": "/api/portal-preview?shootId=:shootId&sub=delivery"
     },
     {
+      "source": "/client-portal/:shootId/digitals",
+      "destination": "/api/portal-preview?shootId=:shootId&sub=digitals"
+    },
+    {
       "source": "/client-portal/:shootId/:sub",
       "destination": "/api/portal-preview?shootId=:shootId&sub=:sub"
     },
@@ -26,6 +30,10 @@
       "destination": "/api/portal-preview?shootId=:shootId&sub=delivery"
     },
     {
+      "source": "/portal/:shootId/digitals",
+      "destination": "/api/portal-preview?shootId=:shootId&sub=digitals"
+    },
+    {
       "source": "/portal/:shootId/:sub",
       "destination": "/api/portal-preview?shootId=:shootId&sub=:sub"
     },
@@ -36,6 +44,10 @@
     {
       "source": "/delivery/:shootId",
       "destination": "/api/portal-preview?shootId=:shootId&sub=delivery"
+    },
+    {
+      "source": "/digitals/:shootId",
+      "destination": "/api/portal-preview?shootId=:shootId&sub=digitals"
     },
     {
       "source": "/(.*)",

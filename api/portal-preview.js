@@ -27,12 +27,18 @@ function normalizeImageUrl(url) {
   if (/^https?:\/\//i.test(trimmed)) {
     return trimmed;
   }
-  const cleanPath = trimmed.replace(/^\/+/, "");
+  if (trimmed.startsWith("/api/")) {
+    return `${SITE_ORIGIN}${trimmed}`;
+  }
+  const qIndex = trimmed.indexOf("?");
+  const pathPart = qIndex >= 0 ? trimmed.slice(0, qIndex) : trimmed;
+  const queryPart = qIndex >= 0 ? trimmed.slice(qIndex) : "";
+  const cleanPath = pathPart.replace(/^\/+/, "");
   const encodedPath = cleanPath
     .split("/")
     .map((seg) => encodeURIComponent(decodeURIComponent(seg)))
     .join("/");
-  return `${SITE_ORIGIN}/${encodedPath}`;
+  return `${SITE_ORIGIN}/${encodedPath}${queryPart}`;
 }
 
 export default async function handler(req, res) {
@@ -77,6 +83,7 @@ export default async function handler(req, res) {
   }
 
   const isDelivery = subRoute === "delivery";
+  const isDigitals = subRoute === "digitals";
   const isAgency = subRoute === "agency";
   const isReview = subRoute === "review";
 
@@ -109,7 +116,11 @@ export default async function handler(req, res) {
             if (meta.clientName && !clientName) clientName = meta.clientName;
             if (meta.shootTitle && !shootTitle) shootTitle = meta.shootTitle;
 
-            if (isDelivery && meta.deliveryCoverImage) {
+            if (isDigitals && meta.digitalsHeroFileId) {
+              coverImage = `/api/gdrive-delivery?fileId=${encodeURIComponent(meta.digitalsHeroFileId)}&sz=w1200`;
+            } else if (isDigitals && meta.digitalsCoverImage) {
+              coverImage = meta.digitalsCoverImage;
+            } else if (isDelivery && meta.deliveryCoverImage) {
               coverImage = meta.deliveryCoverImage;
             }
             if (!coverImage && meta.coverImage) {
@@ -139,6 +150,9 @@ export default async function handler(req, res) {
   if (isDelivery) {
     pageTitle = `${clientName}${shootTitle ? " · " + shootTitle : ""} — Final Retouched Delivery | Koray Hussein`;
     pageDesc = `Your final retouched portrait gallery is ready. View and download high-resolution photographs.`;
+  } else if (isDigitals) {
+    pageTitle = `${clientName}${shootTitle ? " · " + shootTitle : ""} — Agency Digitals & Polaroids | Koray Hussein`;
+    pageDesc = `View and download your full-resolution agency digitals and polaroids.`;
   } else if (isAgency) {
     pageTitle = `${clientName}${shootTitle ? " · " + shootTitle : ""} — Agency & Casting Showcase | Koray Hussein`;
     pageDesc = `Agency and casting showcase for ${clientName}. View selections, looks, and portrait contact sheets.`;

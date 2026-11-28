@@ -92,6 +92,22 @@
     return `${origin}/client-portal/${encodeURIComponent(shootId || "")}/delivery`;
   }
 
+  function buildShootDigitalsUrl(shootId) {
+    if (typeof window === "undefined" || !window.location) {
+      return `https://korayhussein.com/client-portal/${encodeURIComponent(shootId || "")}/digitals`;
+    }
+    const origin = window.location.origin || `${window.location.protocol}//${window.location.host}`;
+    return `${origin}/client-portal/${encodeURIComponent(shootId || "")}/digitals`;
+  }
+
+  function hasShootDelivery(shoot) {
+    return Boolean(shoot && (shoot.deliveryFolderId || extractDriveFolderId(shoot.deliveryDriveUrl || "")));
+  }
+
+  function hasShootDigitals(shoot) {
+    return Boolean(shoot && (shoot.digitalsFolderId || extractDriveFolderId(shoot.digitalsDriveUrl || "")));
+  }
+
   function naturalSortFilenames(a, b) {
     const rawA = (typeof a === "string" ? a : (a && (a.filename || a.name || a.src || ""))).trim();
     const rawB = (typeof b === "string" ? b : (b && (b.filename || b.name || b.src || ""))).trim();
@@ -1444,6 +1460,17 @@
     const k = getShootCoverBlobKey(shoot);
     if (k && blobUrlCache[k]) return blobUrlCache[k];
 
+    // 5. Google Drive hero portrait fallback for Digitals-only / Final-Delivery-only shoots (0 proofs)
+    if (shoot.digitalsHeroFileId) {
+      return `/api/gdrive-delivery?fileId=${encodeURIComponent(shoot.digitalsHeroFileId)}&sz=w1200`;
+    }
+    if (shoot.deliveryHeroFileId) {
+      return `/api/gdrive-delivery?fileId=${encodeURIComponent(shoot.deliveryHeroFileId)}&sz=w1200`;
+    }
+    if (!shoot.images || shoot.images.length === 0) {
+      return "photos/splash/Bree Splash.jpg";
+    }
+
     return "proofs/test-client/colour/Asha-001.jpg";
   }
 
@@ -1640,7 +1667,60 @@
   }
 
   const DELETED_SHOOTS_KEY = "portal_deleted_shoots_set";
+  const ARCHIVED_SHOOTS_KEY = "portal_archived_shoots_set";
   const DEFAULT_DELETED_SHOOTS = ["test-client", "bree-colter", "demo"];
+  let showArchivedShoots = false;
+
+  function getArchivedShootIds() {
+    try {
+      const raw = localStorage.getItem(ARCHIVED_SHOOTS_KEY);
+      return new Set(raw ? JSON.parse(raw) : []);
+    } catch (e) {
+      return new Set();
+    }
+  }
+
+  function isShootArchived(shoot) {
+    if (!shoot || !shoot.id) return false;
+    if (typeof shoot.isArchived === "boolean") return shoot.isArchived;
+    return getArchivedShootIds().has(shoot.id);
+  }
+
+  async function setShootArchived(shootId, archived) {
+    if (!shootId) return false;
+    const targetArchived = Boolean(archived);
+    try {
+      const archivedSet = getArchivedShootIds();
+      if (targetArchived) archivedSet.add(shootId);
+      else archivedSet.delete(shootId);
+      localStorage.setItem(ARCHIVED_SHOOTS_KEY, JSON.stringify(Array.from(archivedSet)));
+
+      const list = loadCustomShoots();
+      const idx = list.findIndex(s => s && s.id === shootId);
+      if (idx >= 0) {
+        list[idx] = {
+          ...list[idx],
+          isArchived: targetArchived,
+          archivedAt: targetArchived ? Date.now() : 0,
+          updatedAt: Date.now()
+        };
+        localStorage.setItem(CUSTOM_SHOOTS_KEY, JSON.stringify(list));
+        await syncCustomShootToCloud(list[idx]);
+      } else {
+        const shootObj = getShootById(shootId);
+        if (shootObj && shootObj.isCustom) {
+          shootObj.isArchived = targetArchived;
+          shootObj.archivedAt = targetArchived ? Date.now() : 0;
+          shootObj.updatedAt = Date.now();
+          await saveCustomShoot(shootObj);
+        }
+      }
+      return true;
+    } catch (e) {
+      console.warn("Error toggling shoot archive state:", e);
+      return false;
+    }
+  }
 
   function getDeletedShootIds() {
     try {
@@ -1761,9 +1841,17 @@
 
       // Sanitize coverImage: prevent base64 blobs or temporary blob URLs from bloating Firestore
       if (!cleanShoot.coverImage || cleanShoot.coverImage.startsWith("blob:") || cleanShoot.coverImage.startsWith("blobKey:") || cleanShoot.coverImage.startsWith("data:") || cleanShoot.coverImage === "photos/sets/bree/001_hero.jpg") {
-        const tone = cleanShoot.coverTone || "colour";
-        const coverFn = cleanShoot.coverFilename || (cleanShoot.images && cleanShoot.images[0] ? cleanShoot.images[0].filename : "Asha-001.jpg");
-        cleanShoot.coverImage = `proofs/test-client/${tone}/${coverFn}`;
+        if (cleanShoot.digitalsHeroFileId) {
+          cleanShoot.coverImage = `/api/gdrive-delivery?fileId=${encodeURIComponent(cleanShoot.digitalsHeroFileId)}&sz=w1200`;
+        } else if (cleanShoot.deliveryHeroFileId) {
+          cleanShoot.coverImage = `/api/gdrive-delivery?fileId=${encodeURIComponent(cleanShoot.deliveryHeroFileId)}&sz=w1200`;
+        } else if (cleanShoot.images && cleanShoot.images[0]) {
+          const tone = cleanShoot.coverTone || "colour";
+          const coverFn = cleanShoot.coverFilename || cleanShoot.images[0].filename || "Asha-001.jpg";
+          cleanShoot.coverImage = `proofs/test-client/${tone}/${coverFn}`;
+        } else {
+          cleanShoot.coverImage = "photos/splash/Bree Splash.jpg";
+        }
       }
 
       const docBody = {
@@ -1809,6 +1897,7 @@
 
       const cloudList = [];
       const deletedSet = getDeletedShootIds();
+      const archivedSet = getArchivedShootIds();
 
       allDocs.forEach(doc => {
         if (!doc.fields) return;
@@ -1825,11 +1914,25 @@
               return;
             }
 
+            if (shootMeta.isArchived) {
+              archivedSet.add(shootMeta.id);
+            } else {
+              archivedSet.delete(shootMeta.id);
+            }
+
             // Ensure cover image isn't a dead device-local blob: URL or placeholder
             if (!shootMeta.coverImage || shootMeta.coverImage.startsWith("blob:") || shootMeta.coverImage.startsWith("blobKey:") || shootMeta.coverImage === "photos/sets/bree/001_hero.jpg") {
-              const tone = shootMeta.coverTone || "colour";
-              const coverFn = shootMeta.coverFilename || (shootMeta.images && shootMeta.images[0] ? shootMeta.images[0].filename : "Asha-001.jpg");
-              shootMeta.coverImage = `proofs/test-client/${tone}/${coverFn}`;
+              if (shootMeta.digitalsHeroFileId) {
+                shootMeta.coverImage = `/api/gdrive-delivery?fileId=${encodeURIComponent(shootMeta.digitalsHeroFileId)}&sz=w1200`;
+              } else if (shootMeta.deliveryHeroFileId) {
+                shootMeta.coverImage = `/api/gdrive-delivery?fileId=${encodeURIComponent(shootMeta.deliveryHeroFileId)}&sz=w1200`;
+              } else if (shootMeta.images && shootMeta.images[0]) {
+                const tone = shootMeta.coverTone || "colour";
+                const coverFn = shootMeta.coverFilename || shootMeta.images[0].filename || "Asha-001.jpg";
+                shootMeta.coverImage = `proofs/test-client/${tone}/${coverFn}`;
+              } else {
+                shootMeta.coverImage = "photos/splash/Bree Splash.jpg";
+              }
             }
 
             cloudList.push(shootMeta);
@@ -1839,6 +1942,7 @@
 
       // The cloud is the single source of truth across all devices
       localStorage.setItem(CUSTOM_SHOOTS_KEY, JSON.stringify(cloudList));
+      localStorage.setItem(ARCHIVED_SHOOTS_KEY, JSON.stringify(Array.from(archivedSet)));
       if (typeof onUpdated === "function") {
         onUpdated();
       }
@@ -2210,12 +2314,40 @@
     filterMode = "all";
     showSelectedOnly = false;
 
-    const targetHash = resolvedMode === "agency"
-      ? buildPortalRouteHash(`${shoot.id}/agency`)
+    const hasProofs = Boolean(shoot.images && shoot.images.length > 0);
+    const hasDelivery = hasShootDelivery(shoot);
+    const hasDigitals = hasShootDigitals(shoot);
+
+    let routeSub = activeSubRoute ? String(activeSubRoute).trim().toLowerCase() : "";
+    if (!routeSub) {
+      if (shoot.deliveryReady && hasDelivery) {
+        routeSub = "delivery";
+      } else if (!hasProofs && hasDigitals) {
+        routeSub = "digitals";
+      } else if (resolvedMode === "agency") {
+        routeSub = "agency";
+      }
+    } else if (routeSub === "splash") {
+      routeSub = (shoot.deliveryReady && hasDelivery)
+        ? "delivery"
+        : ((!hasProofs && hasDigitals) ? "digitals" : (resolvedMode === "agency" ? "agency" : ""));
+    }
+
+    const targetHash = routeSub
+      ? buildPortalRouteHash(`${shoot.id}/${routeSub}`)
       : buildPortalRouteHash(shoot.id);
 
     if (typeof window !== "undefined" && window.location.hash !== targetHash) {
       window.location.hash = targetHash;
+      return;
+    }
+
+    if (routeSub === "delivery" && hasDelivery) {
+      await renderShootDeliveryPage(container, shoot, "delivery");
+      return;
+    }
+    if (routeSub === "digitals" && hasDigitals) {
+      await renderShootDigitalsPage(container, shoot);
       return;
     }
 
@@ -2331,14 +2463,14 @@
       }
 
       const sessionUnlocked = getShootUnlockedMode(shoot.id);
-      if (subRoute === "splash" || (subRoute !== "review" && subRoute !== "delivery" && !sessionUnlocked)) {
+      if (subRoute === "splash" || (subRoute !== "review" && subRoute !== "delivery" && subRoute !== "digitals" && !sessionUnlocked)) {
         portalViewMode = "client";
-        renderShootSplashPage(container, shoot);
+        renderShootSplashPage(container, shoot, subRoute || null);
         return;
       }
-      if (subRoute === "delivery" && !sessionUnlocked && !isPhotographerAuth()) {
+      if ((subRoute === "delivery" || subRoute === "digitals") && !sessionUnlocked && !isPhotographerAuth()) {
         portalViewMode = "client";
-        renderShootSplashPage(container, shoot);
+        renderShootSplashPage(container, shoot, subRoute);
         return;
       }
 
@@ -2357,9 +2489,19 @@
       agencyItemNotes = loadAgencyNotes(shoot.id);
       agencyMeta = loadAgencyMeta(shoot.id);
 
-      const hasDeliveryFolder = Boolean(shoot.deliveryDriveUrl || shoot.deliveryFolderId);
-      if (subRoute === "delivery" || (shoot.deliveryReady && hasDeliveryFolder && subRoute !== "review" && subRoute !== "agency" && subRoute !== "proofs")) {
-        await renderShootDeliveryPage(container, shoot);
+      const hasDeliveryFolder = hasShootDelivery(shoot);
+      const hasDigitalsFolder = hasShootDigitals(shoot);
+      const hasProofs = Boolean(shoot.images && shoot.images.length > 0);
+      if (subRoute === "digitals" && hasDigitalsFolder) {
+        await renderShootDigitalsPage(container, shoot);
+        return;
+      }
+      if (subRoute === "delivery" || (shoot.deliveryReady && hasDeliveryFolder && subRoute !== "review" && subRoute !== "agency" && subRoute !== "proofs" && subRoute !== "digitals")) {
+        await renderShootDeliveryPage(container, shoot, "delivery");
+        return;
+      }
+      if (!hasProofs && hasDigitalsFolder && subRoute !== "review") {
+        await renderShootDigitalsPage(container, shoot);
         return;
       }
 
@@ -2440,6 +2582,21 @@
     `;
   }
 
+  function renderDigitalsCalloutBannerHtml(shoot) {
+    if (!hasShootDigitals(shoot)) return "";
+    return `
+      <div class="portal-digitals-callout-bar" id="portal-digitals-callout-bar">
+        <div class="portal-digitals-callout-copy">
+          <span class="portal-digitals-callout-badge">&#10022; Agency Digitals &amp; Polaroids</span>
+          <p class="portal-digitals-callout-text">View your full-resolution digitals &amp; polaroids, save straight to Camera Roll, or download the full .ZIP folder.</p>
+        </div>
+        <button type="button" class="portal-digitals-callout-btn" data-open-digitals="${escapeHtml(shoot.id)}">
+          View &amp; Download Digitals &rarr;
+        </button>
+      </div>
+    `;
+  }
+
   function renderTfpGuideBannerHtml(shoot) {
     const limit = getTfpFavLimit(shoot);
     const customText = (shoot && typeof shoot.tfpNotice === "string" && shoot.tfpNotice.trim())
@@ -2501,6 +2658,18 @@
     if (Array.isArray(shoot.splashFeatures)) {
       const cleanCustom = shoot.splashFeatures.map(f => String(f || "").trim()).filter(Boolean);
       if (cleanCustom.length > 0) return cleanCustom;
+    }
+
+    const hasProofs = Boolean(shoot.images && shoot.images.length > 0);
+    const hasDigitals = hasShootDigitals(shoot);
+    const hasDelivery = hasShootDelivery(shoot);
+
+    if (!hasProofs && hasDigitals && !(shoot.deliveryReady && hasDelivery)) {
+      return [
+        "Full-resolution unedited agency digitals & polaroids",
+        "One-tap full-res .ZIP download or Save to Camera Roll",
+        "Ready to share directly with agencies & casting directors"
+      ];
     }
 
     const features = [];
@@ -2596,10 +2765,14 @@
       features.push("Leave custom editing & crop notes per portrait");
     }
 
+    if (hasDigitals) {
+      features.push("Includes full-resolution Agency Digitals & Polaroids downloads");
+    }
+
     return features;
   }
 
-  function renderShootSplashPage(container, shoot) {
+  function renderShootSplashPage(container, shoot, requestedSubRoute = null) {
     if (!container || !shoot) return;
     const isPhotographer = isPhotographerAuth();
     let coverSrc = getShootCoverSrc(shoot);
@@ -2631,11 +2804,22 @@
       window.scrollTo(0, 0);
     }
 
+    const hasProofs = Boolean(shoot.images && shoot.images.length > 0);
+    const hasDigitals = hasShootDigitals(shoot);
+    const hasDelivery = hasShootDelivery(shoot);
+    const isStandaloneDigitals = !hasProofs && hasDigitals && !(shoot.deliveryReady && hasDelivery);
+    const isDigitalsSplash = requestedSubRoute === "digitals" || isStandaloneDigitals;
+
     const splashFeatures = getShootSplashFeatures(shoot);
     const hasVariations = splashFeatures.some(f => /variation/i.test(f));
-    const hintText = hasVariations
-      ? "Enter your private Client Passcode or Agency Code to review, compare variations, and select your photos."
-      : "Enter your private Client Passcode or Agency Code to review your photos and make your selections.";
+    const splashKicker = isDigitalsSplash ? "AGENCY DIGITALS & POLAROIDS" : "PRIVATE PROOFING SUITE";
+    const splashCaptionSuffix = isDigitalsSplash ? "Digitals Suite" : "Selection Suite";
+    const splashBtnLabel = isDigitalsSplash ? "View Digitals &rarr;" : "Enter Gallery &rarr;";
+    const hintText = isDigitalsSplash
+      ? "Enter your private Client Passcode or Agency Code to view and download full-resolution digitals."
+      : (hasVariations
+          ? "Enter your private Client Passcode or Agency Code to review, compare variations, and select your photos."
+          : "Enter your private Client Passcode or Agency Code to review your photos and make your selections.");
 
     container.innerHTML = `
       <div class="portal-shoot-splash" id="portal-shoot-splash" data-shoot-id="${escapeHtml(shoot.id)}">
@@ -2649,7 +2833,7 @@
 
           <div class="portal-shoot-splash__split-card ${coverSrc ? "" : "is-single-col"}">
             <div class="portal-shoot-splash__hero-copy">
-              <span class="portal-shoot-splash__kicker">PRIVATE PROOFING SUITE</span>
+              <span class="portal-shoot-splash__kicker">${splashKicker}</span>
               <h1 class="portal-shoot-splash__client">${escapeHtml(shoot.clientName || "Client Gallery")}</h1>
               ${shoot.shootTitle ? `<p class="portal-shoot-splash__subtitle">${escapeHtml(shoot.shootTitle)}</p>` : ""}
               ${metaLine ? `<p class="portal-shoot-splash__meta">${escapeHtml(metaLine)}</p>` : ""}
@@ -2667,7 +2851,7 @@
                     spellcheck="false"
                     autofocus
                   >
-                  <button type="submit" id="shoot-splash-enter-btn" class="portal-shoot-splash__btn">Enter Gallery &rarr;</button>
+                  <button type="submit" id="shoot-splash-enter-btn" class="portal-shoot-splash__btn">${splashBtnLabel}</button>
                 </div>
                 <p class="portal-shoot-splash__error" id="shoot-splash-error" style="display:none;"></p>
                 <p class="portal-shoot-splash__hint">${escapeHtml(hintText)}</p>
@@ -2695,7 +2879,7 @@
             ${coverSrc ? `
               <div class="portal-shoot-splash__hero-media" id="shoot-splash-hero-media" title="Click to view cover portrait full-screen">
                 <img src="${escapeHtml(coverSrc)}" alt="${escapeHtml(shoot.clientName || "Client Gallery")}" class="portal-shoot-splash__hero-img" loading="eager" decoding="async">
-                <span class="portal-shoot-splash__hero-caption">${escapeHtml(shoot.clientName || "Proofing")} &middot; Selection Suite</span>
+                <span class="portal-shoot-splash__hero-caption">${escapeHtml(shoot.clientName || "Proofing")} &middot; ${splashCaptionSuffix}</span>
               </div>
             ` : ""}
           </div>
@@ -2745,13 +2929,13 @@
         if (agencyCode && entered === agencyCode) {
           if (errorEl) errorEl.style.display = "none";
           if (enterBtn) enterBtn.textContent = "Opening Agency View...";
-          await openShootWithMode(container, shoot, "agency");
+          await openShootWithMode(container, shoot, "agency", requestedSubRoute);
           return;
         }
         if (clientCode && entered === clientCode) {
           if (errorEl) errorEl.style.display = "none";
-          if (enterBtn) enterBtn.textContent = "Opening Gallery...";
-          await openShootWithMode(container, shoot, "client");
+          if (enterBtn) enterBtn.textContent = isDigitalsSplash ? "Opening Digitals..." : "Opening Gallery...";
+          await openShootWithMode(container, shoot, "client", requestedSubRoute);
           return;
         }
         showSplashError("Access code not recognised for this gallery. Please check your passcode or contact Koray.");
@@ -2915,6 +3099,9 @@
      --------------------------------------------------------- */
   function renderLandingScreen(container) {
     const allShoots = getAllShoots();
+    const activeShoots = allShoots.filter(s => !isShootArchived(s));
+    const archivedShoots = allShoots.filter(s => isShootArchived(s));
+    const displayedShoots = showArchivedShoots ? archivedShoots : activeShoots;
     const isPhotographer = isPhotographerAuth();
     const H = getClientPortalHeaderConfig();
 
@@ -2989,11 +3176,14 @@
             <div class="portal-admin-toolbar">
               <div class="portal-admin-status">
                 <span class="portal-admin-badge">&#9679; Photographer Dashboard &middot; Cloud Live</span>
-                <span class="portal-admin-sub">${allShoots.length} active client shoot galleries &middot; Real-time Firebase Sync</span>
+                <span class="portal-admin-sub">${activeShoots.length} active client ${activeShoots.length === 1 ? "gallery" : "galleries"}${archivedShoots.length > 0 ? ` &middot; ${archivedShoots.length} archived` : ""} &middot; Real-time Firebase Sync</span>
               </div>
               <div class="portal-admin-actions">
                 <button type="button" class="portal-admin-create-btn" id="portal-admin-create-gallery">
                   + Create New Gallery
+                </button>
+                <button type="button" class="portal-admin-archive-btn ${showArchivedShoots ? "is-active" : ""}" id="portal-admin-toggle-archived" title="${showArchivedShoots ? "Return to active client galleries" : "View archived shoots to unarchive or delete"}">
+                  ${showArchivedShoots ? `&larr; Active Galleries (${activeShoots.length})` : `&#128451; Archive (${archivedShoots.length})`}
                 </button>
                 <a href="#/photographer-dashboard" class="portal-admin-action-btn" id="portal-admin-studio-btn" title="Master Photographer Studio: Sets, Splash &amp; Testimonials">
                   &#9881; Master Studio &rarr;
@@ -3007,21 +3197,43 @@
               </div>
             </div>
 
+            ${showArchivedShoots ? `
+              <div class="portal-archive-mode-banner" role="note">
+                <div class="portal-archive-mode-copy">
+                  <strong>Archived Client Galleries (${archivedShoots.length})</strong>
+                  <span>Hidden from your active dashboard to keep things tidy. Client &amp; agency links (Proofs, Digitals &amp; Final Delivery) remain live so clients can return anytime. Unarchive to restore, or click &times; to delete permanently.</span>
+                </div>
+                <button type="button" class="portal-admin-action-btn" id="portal-archive-back-active-btn">&larr; Back to Active Galleries</button>
+              </div>
+            ` : ""}
+
             <!-- Live Cloudflare R2 Storage Gauge -->
             <div id="portal-storage-gauge-wrap">
               ${renderStorageGaugeHtml(window._KH_R2_STORAGE)}
             </div>
 
+            ${displayedShoots.length === 0 ? `
+              <div class="portal-empty-state" style="margin-top: 24px;">
+                <p class="portal-empty-title">${showArchivedShoots ? "No archived shoots yet." : "No active galleries yet."}</p>
+                <p class="portal-empty-desc">${showArchivedShoots ? "Tap Archive on any shoot card to move finished shoots here while keeping client links and Digitals live." : (archivedShoots.length > 0 ? `All ${archivedShoots.length} galleries are currently archived. Switch to Archive above to view or unarchive them.` : "Create your first client gallery using the button above.")}</p>
+                ${showArchivedShoots ? `<button type="button" class="portal-enter-btn" id="portal-empty-back-active-btn">&larr; View Active Galleries (${activeShoots.length})</button>` : ""}
+              </div>
+            ` : `
             <div class="portal-shoots-grid">
-              ${allShoots.map(s => {
+              ${displayedShoots.map(s => {
                 const status = loadSubmissionStatus(s.id);
                 const curSelections = loadSelections(s.id);
                 const agSelections = loadAgencySelections(s.id);
                 const count = status && status.count != null ? status.count : curSelections.size;
                 const isSubmitted = status && status.submitted && count > 0;
                 const agCount = agSelections.size;
+                const hasDeliveryLink = hasShootDelivery(s);
+                const hasDigitalsLink = hasShootDigitals(s);
+                const proofCount = (s.images && s.images.length) || 0;
+                const isDigitalsOnly = proofCount === 0 && hasDigitalsLink;
+                const shootIsArchived = isShootArchived(s);
                 return `
-                <div class="portal-shoot-card ${isSubmitted ? "has-submitted-selections" : ""}" data-shoot-id="${s.id}">
+                <div class="portal-shoot-card ${isSubmitted ? "has-submitted-selections" : ""} ${shootIsArchived ? "is-archived-card" : ""}" data-shoot-id="${s.id}">
                   <div class="portal-shoot-cover-wrap">
                     <img 
                       src="${getShootCoverSrc(s)}" 
@@ -3040,8 +3252,9 @@
                         <span class="status-dot"></span> ${curSelections.size} Selected
                       </span>
                     ` : `
-                      <span class="portal-shoot-badge">${s.images.length} Proofs</span>
+                      <span class="portal-shoot-badge">${isDigitalsOnly ? "Digitals Suite" : `${proofCount} Proofs`}</span>
                     `}
+                    ${shootIsArchived ? `<span class="portal-shoot-archived-pill">Archived</span>` : ""}
                     ${(window._KH_R2_STORAGE && window._KH_R2_STORAGE.folderBreakdownMB && window._KH_R2_STORAGE.folderBreakdownMB[s.id]) ? `
                       <span class="portal-shoot-storage-pill" title="Cloudflare R2 Storage">${window._KH_R2_STORAGE.folderBreakdownMB[s.id]} MB</span>
                     ` : ""}
@@ -3075,7 +3288,8 @@
                             <button type="button" class="portal-admin-tool-btn portal-edit-gallery-btn" data-shoot-id="${s.id}" title="Edit gallery setup">&#9998; Edit Setup</button>
                             <button type="button" class="portal-admin-tool-btn portal-export-code-btn" data-shoot-id="${s.id}" title="Export JavaScript code">Export</button>
                           ` : ""}
-                          <button type="button" class="portal-admin-tool-btn is-delete portal-delete-gallery-btn" data-shoot-id="${s.id}" title="Delete gallery">&times;</button>
+                          <button type="button" class="portal-admin-tool-btn portal-archive-gallery-btn ${shootIsArchived ? "is-unarchive" : ""}" data-shoot-id="${s.id}" title="${shootIsArchived ? "Restore shoot to active dashboard" : "Archive shoot (keeps client links & Digitals live)"}">${shootIsArchived ? "Unarchive &#8617;" : "Archive"}</button>
+                          <button type="button" class="portal-admin-tool-btn is-delete portal-delete-gallery-btn" data-shoot-id="${s.id}" title="Delete permanently">&times;</button>
                         </div>
                       </div>
 
@@ -3084,12 +3298,16 @@
                         ${isSubmitted ? `
                           <button type="button" class="portal-card-btn is-review-btn" data-action="review" data-shoot-id="${s.id}">Review Picks (${count}) &rarr;</button>
                         ` : `
-                          <button type="button" class="portal-card-btn is-primary-btn" data-action="gallery" data-shoot-id="${s.id}">Open &rarr;</button>
+                          <button type="button" class="portal-card-btn is-primary-btn" data-action="${isDigitalsOnly ? "digitals" : "gallery"}" data-shoot-id="${s.id}">${isDigitalsOnly ? "Open Digitals &rarr;" : "Open &rarr;"}</button>
                         `}
                         <button type="button" class="portal-card-btn is-agency-btn" data-action="agency" data-shoot-id="${s.id}" title="Open Agency &amp; Casting Showcase View">&#9733; Agency View${agCount > 0 ? ` (${agCount})` : ""}</button>
                         <button type="button" class="portal-card-btn is-secondary-btn" data-action="copy-splash" data-shoot-id="${s.id}" title="Copy shareable Client Splash Page URL">Copy Link &#128279;</button>
                         <button type="button" class="portal-card-btn is-subtle-btn" data-action="splash" data-shoot-id="${s.id}" title="Preview Client Splash Passcode Screen">Splash</button>
-                        ${(s.deliveryDriveUrl || s.deliveryFolderId) ? `
+                        ${hasDigitalsLink ? `
+                          <button type="button" class="portal-card-btn is-digitals-btn" data-action="digitals" data-shoot-id="${s.id}" title="Open Client Digitals / Polaroids Page">&#10022; Digitals &rarr;</button>
+                          <button type="button" class="portal-card-btn is-secondary-btn" data-action="copy-digitals" data-shoot-id="${s.id}" title="Copy shareable Digitals / Polaroids URL">Copy Digitals Link &#128279;</button>
+                        ` : ""}
+                        ${hasDeliveryLink ? `
                           <button type="button" class="portal-card-btn is-delivery-btn" data-action="delivery" data-shoot-id="${s.id}" title="Open Final Retouched Delivery Page">&#10022; Final Delivery &rarr;</button>
                           <button type="button" class="portal-card-btn is-secondary-btn" data-action="copy-delivery" data-shoot-id="${s.id}" title="Copy shareable Final Delivery URL">Copy Delivery Link &#128279;</button>
                         ` : ""}
@@ -3100,6 +3318,7 @@
               `;
               }).join("")}
             </div>
+            `}
           </div>
         ` : ""}
 
@@ -3314,10 +3533,16 @@
         syncAllShootsFromCloud()
       ]).then(() => {
         if (isPhotographer) {
-          if (typeof window !== "undefined" && (window.location.hash.includes("/create") || window.location.hash.includes("/edit"))) {
+          if (activeShootId) {
             return;
           }
-          if (container.querySelector(".portal-builder-page-wrap")) {
+          if (typeof window !== "undefined") {
+            const h = window.location.hash || "";
+            if (h && !/^#?\/?(client-portal|portal)?\/?$/i.test(h)) {
+              return;
+            }
+          }
+          if (container.querySelector(".portal-builder-page-wrap, .portal-delivery-wrap, .portal-gallery-wrap, .portal-review-page-wrap, .portal-shoot-splash")) {
             return;
           }
           renderLandingScreen(container);
@@ -3325,7 +3550,7 @@
       });
     }
 
-    // Bind "+ Create New Gallery" Button
+    // Bind "+ Create New Gallery" & Archive View Toggles
     const createBtn = container.querySelector("#portal-admin-create-gallery");
     if (createBtn) {
       createBtn.addEventListener("click", () => {
@@ -3335,6 +3560,20 @@
         renderGalleryBuilderPage(container);
       });
     }
+
+    [
+      "#portal-admin-toggle-archived",
+      "#portal-archive-back-active-btn",
+      "#portal-empty-back-active-btn"
+    ].forEach(sel => {
+      const btn = container.querySelector(sel);
+      if (btn) {
+        btn.addEventListener("click", () => {
+          showArchivedShoots = sel === "#portal-admin-toggle-archived" ? !showArchivedShoots : false;
+          renderLandingScreen(container);
+        });
+      }
+    });
 
     // Bind Storage Refresh Buttons
     container.querySelectorAll("[data-action='refresh-storage']").forEach(btn => {
@@ -3369,6 +3608,26 @@
         e.stopPropagation();
         const id = btn.dataset.shootId;
         openExportModal(id);
+      });
+    });
+
+    // Bind Archive / Unarchive Gallery Buttons
+    container.querySelectorAll(".portal-archive-gallery-btn").forEach(btn => {
+      btn.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        const id = btn.dataset.shootId;
+        const shoot = getShootById(id);
+        if (!shoot) return;
+        const currentlyArchived = isShootArchived(shoot);
+        const nextArchived = !currentlyArchived;
+        btn.disabled = true;
+        await setShootArchived(id, nextArchived);
+        renderLandingScreen(container);
+        showPortalToast(
+          nextArchived
+            ? `Archived ${shoot.clientName} \u2014 client links remain live \u2713`
+            : `Restored ${shoot.clientName} to active galleries \u2713`
+        );
       });
     });
 
@@ -3426,6 +3685,21 @@
           return;
         }
 
+        const copyDigitalsBtn = e.target.closest("[data-action='copy-digitals']");
+        if (copyDigitalsBtn) {
+          e.stopPropagation();
+          const digitalsUrl = buildShootDigitalsUrl(id);
+          const ok = await copyTextToClipboard(digitalsUrl);
+          if (ok) {
+            const orig = copyDigitalsBtn.innerHTML;
+            copyDigitalsBtn.textContent = "Digitals Link Copied ✓";
+            setTimeout(() => {
+              copyDigitalsBtn.innerHTML = orig;
+            }, 2200);
+          }
+          return;
+        }
+
         const splashBtn = e.target.closest("[data-action='splash']");
         if (splashBtn) {
           e.stopPropagation();
@@ -3448,6 +3722,22 @@
             setShootUnlockedMode(id, "agency");
             const targetHash = buildPortalRouteHash(`${id}/agency`);
             if (typeof window !== "undefined") window.location.hash = targetHash;
+          }
+          return;
+        }
+
+        const digitalsBtn = e.target.closest("[data-action='digitals']");
+        if (digitalsBtn) {
+          e.stopPropagation();
+          setShootUnlockedMode(id, "client");
+          const targetHash = buildPortalRouteHash(`${id}/digitals`);
+          if (typeof window !== "undefined" && window.location.hash !== targetHash) {
+            window.location.hash = targetHash;
+            return;
+          }
+          const shootObj = getShootById(id);
+          if (shootObj) {
+            await renderShootDigitalsPage(container, shootObj);
           }
           return;
         }
@@ -3933,6 +4223,9 @@
       packageQuota: existingShoot ? (existingShoot.packageQuota || 15) : 15,
       isTfp: existingShoot ? !!existingShoot.isTfp : false,
       tfpFavouriteLimit: existingShoot ? (parseInt(existingShoot.tfpFavouriteLimit, 10) || DEFAULT_TFP_FAV_LIMIT) : DEFAULT_TFP_FAV_LIMIT,
+      digitalsDriveUrl: existingShoot ? (existingShoot.digitalsDriveUrl || "") : "",
+      digitalsHeading: existingShoot ? (existingShoot.digitalsHeading || "") : "",
+      digitalsHeroFileId: existingShoot ? (existingShoot.digitalsHeroFileId || "") : "",
       deliveryDriveUrl: existingShoot ? (existingShoot.deliveryDriveUrl || "") : "",
       deliveryReady: existingShoot ? !!existingShoot.deliveryReady : false,
       deliveryHeading: existingShoot ? (existingShoot.deliveryHeading || "") : "",
@@ -4047,6 +4340,18 @@
                   <label class="portal-form-label" for="builder-package-quota">Package Selections Quota (Included Edits)</label>
                   <input type="number" id="builder-package-quota" class="portal-form-input" min="1" max="500" step="1" placeholder="15" value="${parseInt(builderState.packageQuota, 10) || 15}" ${builderState.isTfp ? "disabled" : ""}>
                   <span class="portal-form-help" id="builder-package-quota-help">${builderState.isTfp ? "Disabled in TFP Shoot Mode \u2014 no selection quota or \u00a330 extra edits charge applies." : "Sets how many edits are included in their package before the extra edits counter (\u00a330/extra) kicks in."}</span>
+                </div>
+              </div>
+
+              <div class="portal-builder-digitals-box">
+                <div class="portal-form-group" style="margin-bottom: 12px;">
+                  <label class="portal-form-label" for="builder-digitals-drive-url">Agency Digitals / Polaroids &mdash; Google Drive Folder Link (Optional)</label>
+                  <input type="url" id="builder-digitals-drive-url" class="portal-form-input" placeholder="https://drive.google.com/drive/folders/... (set sharing to Anyone with the link)" value="${escapeHtml(builderState.digitalsDriveUrl || "")}">
+                  <span class="portal-form-help">Streams full-resolution unedited digitals/polaroids directly on korayhussein.com with .ZIP &amp; Camera Roll download buttons (uses zero R2 storage). Adds a Digitals link inside Proofing/Agency views &mdash; or leave Proofs empty for a standalone Digitals delivery page.</span>
+                </div>
+                <div class="portal-form-group" style="margin-bottom: 0;">
+                  <label class="portal-form-label" for="builder-digitals-heading">Digitals Page Heading (Optional)</label>
+                  <input type="text" id="builder-digitals-heading" class="portal-form-input" placeholder="agency digitals &amp; polaroids (defaults to client name)" value="${escapeHtml(builderState.digitalsHeading || "")}">
                 </div>
               </div>
 
@@ -4534,6 +4839,19 @@
           builderState.packageQuota = val > 0 ? val : 15;
         });
       }
+      const digitalsUrlInput = container.querySelector("#builder-digitals-drive-url");
+      const digitalsHeadingInput = container.querySelector("#builder-digitals-heading");
+      if (digitalsUrlInput) {
+        digitalsUrlInput.addEventListener("input", () => {
+          builderState.digitalsDriveUrl = digitalsUrlInput.value.trim();
+        });
+      }
+      if (digitalsHeadingInput) {
+        digitalsHeadingInput.addEventListener("input", () => {
+          builderState.digitalsHeading = digitalsHeadingInput.value;
+        });
+      }
+
       const deliveryUrlInput = container.querySelector("#builder-delivery-drive-url");
       const deliveryHeadingInput = container.querySelector("#builder-delivery-heading");
       const loadDriveHeroBtn = container.querySelector("#builder-load-drive-hero-btn");
@@ -5208,9 +5526,12 @@
       }
 
       const totalFiles = getTotalFilesCount();
-      const hasDriveDelivery = Boolean(extractDriveFolderId(builderState.deliveryDriveUrl));
-      if (totalFiles === 0 && !hasDriveDelivery) {
-        alert("Please upload/import at least 1 photo OR paste a Google Drive Final Delivery folder link.");
+      const deliveryFolderId = extractDriveFolderId(builderState.deliveryDriveUrl || "");
+      const digitalsFolderId = extractDriveFolderId(builderState.digitalsDriveUrl || "");
+      const hasDriveDelivery = Boolean(deliveryFolderId);
+      const hasDriveDigitals = Boolean(digitalsFolderId);
+      if (totalFiles === 0 && !hasDriveDelivery && !hasDriveDigitals) {
+        alert("Please upload/import at least 1 photo, OR paste a Google Drive Digitals or Final Delivery folder link.");
         return;
       }
 
@@ -5410,6 +5731,44 @@
       constructedSections.forEach(sec => (sec.images || []).forEach(img => allFlatImages.push(img)));
       allFlatImages.sort(naturalSortFilenames);
 
+      // For 0-proof standalone Digitals / Delivery shoots, auto-fetch the first Drive portrait as cover if none was uploaded
+      if (totalFiles === 0 && !builderState.coverCustomFile && (!builderState.coverImage || builderState.coverImage.startsWith("blob:") || builderState.coverImage.startsWith("proofs/test-client/") || builderState.coverImage === "photos/splash/Bree Splash.jpg")) {
+        const probeFolderId = digitalsFolderId || deliveryFolderId;
+        if (probeFolderId) {
+          try {
+            let probeCatalog = deliveryCatalogCache[probeFolderId];
+            if (!probeCatalog) {
+              const probeRes = await fetch(`/api/gdrive-delivery?folderId=${encodeURIComponent(probeFolderId)}`);
+              if (probeRes.ok) {
+                probeCatalog = await probeRes.json();
+                deliveryCatalogCache[probeFolderId] = probeCatalog;
+              }
+            }
+            if (probeCatalog && Array.isArray(probeCatalog.looks)) {
+              let firstDriveFileId = "";
+              for (const lk of probeCatalog.looks) {
+                for (const it of (lk.items || [])) {
+                  const v = (it.versions && (it.versions[it.defaultTone] || it.versions[Object.keys(it.versions)[0]])) || null;
+                  if (v && v.fileId) {
+                    firstDriveFileId = v.fileId;
+                    break;
+                  }
+                }
+                if (firstDriveFileId) break;
+              }
+              if (firstDriveFileId) {
+                firstCover = `/api/gdrive-delivery?fileId=${encodeURIComponent(firstDriveFileId)}&sz=w1200`;
+                if (digitalsFolderId && !builderState.digitalsHeroFileId) {
+                  builderState.digitalsHeroFileId = firstDriveFileId;
+                } else if (deliveryFolderId && !builderState.deliveryHeroFileId) {
+                  builderState.deliveryHeroFileId = firstDriveFileId;
+                }
+              }
+            }
+          } catch (e) {}
+        }
+      }
+
       const feat1 = (container.querySelector("#builder-splash-feat-1") ? container.querySelector("#builder-splash-feat-1").value : "").trim();
       const feat2 = (container.querySelector("#builder-splash-feat-2") ? container.querySelector("#builder-splash-feat-2").value : "").trim();
       const feat3 = (container.querySelector("#builder-splash-feat-3") ? container.querySelector("#builder-splash-feat-3").value : "").trim();
@@ -5428,8 +5787,12 @@
         isTfp: !!builderState.isTfp,
         tfpFavouriteLimit: parseInt(builderState.tfpFavouriteLimit, 10) || DEFAULT_TFP_FAV_LIMIT,
         splashFeatures: builderState.splashFeatures || [],
+        digitalsDriveUrl: (builderState.digitalsDriveUrl || "").trim(),
+        digitalsFolderId: digitalsFolderId,
+        digitalsHeading: (builderState.digitalsHeading || "").trim(),
+        digitalsHeroFileId: (builderState.digitalsHeroFileId || "").trim(),
         deliveryDriveUrl: (builderState.deliveryDriveUrl || "").trim(),
-        deliveryFolderId: extractDriveFolderId(builderState.deliveryDriveUrl || ""),
+        deliveryFolderId: deliveryFolderId,
         deliveryReady: !!builderState.deliveryReady,
         deliveryHeading: (builderState.deliveryHeading || "").trim(),
         deliveryHeroFileId: (builderState.deliveryHeroFileId || "").trim(),
@@ -5443,7 +5806,9 @@
           ? builderState.coverImage
           : ((firstCover && !firstCover.startsWith("blob:") && !firstCover.startsWith("blobKey:") && firstCover !== "photos/sets/bree/001_hero.jpg")
               ? firstCover
-              : `proofs/test-client/${builderState.coverTone || "colour"}/${builderState.coverFilename || (allFlatImages[0] ? allFlatImages[0].filename : "Asha-001.jpg")}`),
+              : (allFlatImages[0]
+                  ? `proofs/test-client/${builderState.coverTone || "colour"}/${builderState.coverFilename || allFlatImages[0].filename}`
+                  : "photos/splash/Bree Splash.jpg")),
         coverFilename: builderState.coverFilename || (existingShoot && existingShoot.coverFilename) || "",
         coverTone: builderState.coverTone || "colour",
         notes: builderState.notes || `Welcome ${name}! Please review your proofs below.`,
@@ -5471,15 +5836,23 @@
       }
 
       await saveCustomShoot(updatedShoot);
-      try { localStorage.removeItem(`kh_delivery_custom_${shootId}`); } catch (e) {}
+      try {
+        localStorage.removeItem(`kh_delivery_custom_${shootId}`);
+        localStorage.removeItem(`kh_digitals_custom_${shootId}`);
+      } catch (e) {}
 
+      const landingSub = (updatedShoot.deliveryReady && hasDriveDelivery)
+        ? "delivery"
+        : ((totalFiles === 0 && hasDriveDigitals) ? "digitals" : "");
       submitBtn.textContent = builderState.isEditMode ? "Setup Saved ✓" : "Gallery Published ✓";
       setShootUnlockedMode(updatedShoot.id, "client");
       setTimeout(() => {
         if (typeof window !== "undefined") {
-          window.location.hash = `#/client-portal/${updatedShoot.id}`;
+          window.location.hash = landingSub
+            ? `#/client-portal/${updatedShoot.id}/${landingSub}`
+            : `#/client-portal/${updatedShoot.id}`;
         }
-        renderClientPortalEdition(container, updatedShoot.id, null);
+        renderClientPortalEdition(container, updatedShoot.id, landingSub || null);
       }, 400);
     }
 
@@ -5504,6 +5877,8 @@
       location: shoot.location,
       packageQuota: shoot.packageQuota,
       ...(shoot.isTfp ? { isTfp: true, tfpFavouriteLimit: getTfpFavLimit(shoot) } : {}),
+      ...(hasShootDigitals(shoot) ? { digitalsDriveUrl: shoot.digitalsDriveUrl || "", digitalsFolderId: shoot.digitalsFolderId || "", digitalsHeading: shoot.digitalsHeading || "" } : {}),
+      ...(shoot.isArchived ? { isArchived: true } : {}),
       coverImage: `proofs/${shoot.id}/colour/${shoot.images && shoot.images[0] ? shoot.images[0].filename : "001.jpg"}`,
       notes: shoot.notes,
       hasVariants: shoot.hasVariants,
@@ -5621,6 +5996,9 @@
             ${(!isAgency && shoot.isCustom && isPhotographerAuth()) ? `
               <button type="button" class="portal-edit-setup-nav-btn" id="portal-edit-setup-btn" title="Edit gallery setup and tone names">&#9998; Edit Setup</button>
             ` : ""}
+            ${hasShootDigitals(shoot) ? `
+              <button type="button" class="portal-top-digitals-pill" data-open-digitals="${escapeHtml(shoot.id)}" title="View &amp; Download Full-Resolution Digitals / Polaroids">&#10022; Digitals / Polaroids</button>
+            ` : ""}
             <div class="portal-shoot-tag-pill ${isAgency ? "is-agency-mode" : ""} ${(isAgency ? agencyCount > 0 : isSubmitted) ? "is-submitted" : ""}">
               <span class="portal-status-dot"></span>
               ${isAgency
@@ -5645,6 +6023,8 @@
           <p class="portal-session-subtitle">${shoot.shootTitle}</p>
           ${shoot.notes ? `<p class="portal-client-notes">${shoot.notes}</p>` : ""}
         </header>
+
+        ${hasShootDigitals(shoot) ? renderDigitalsCalloutBannerHtml(shoot) : ""}
 
         ${!isAgency ? `
           ${isTfp ? renderTfpGuideBannerHtml(shoot) : renderExtraEditsBannerHtml()}
@@ -6178,6 +6558,17 @@
         }
       });
     }
+
+    container.querySelectorAll("[data-open-digitals]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const targetId = btn.dataset.openDigitals || shoot.id;
+        if (typeof window !== "undefined") {
+          window.location.hash = buildPortalRouteHash(`${targetId}/digitals`);
+        } else {
+          renderShootDigitalsPage(container, shoot);
+        }
+      });
+    });
 
     function renderGalleryContent() {
       const result = renderAllSectionsHtml(shoot);
@@ -7245,9 +7636,14 @@
           <button type="button" class="portal-back-btn" id="review-back-btn">
             &larr; Back to Proofs Gallery
           </button>
-          <div class="portal-review-quota-pill ${isSubmitted ? "is-submitted" : ""}" id="review-quota-pill">
-            <span class="portal-status-dot"></span>
-            <span id="review-quota-text">${isSubmitted ? `Saved &middot; ${selectionSummary}` : selectionSummary}</span>
+          <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+            ${hasShootDigitals(shoot) ? `
+              <button type="button" class="portal-top-digitals-pill" data-open-digitals="${escapeHtml(shoot.id)}">&#10022; Digitals / Polaroids</button>
+            ` : ""}
+            <div class="portal-review-quota-pill ${isSubmitted ? "is-submitted" : ""}" id="review-quota-pill">
+              <span class="portal-status-dot"></span>
+              <span id="review-quota-text">${isSubmitted ? `Saved &middot; ${selectionSummary}` : selectionSummary}</span>
+            </div>
           </div>
         </div>
 
@@ -7269,6 +7665,8 @@
                   : `Review your ${selectedList.length} deliverable variations below. Each chosen version (Colour, Black & White, or Faded B&W) is displayed as an individual image so you can review your exact deliverable files.`)}
           </p>
         </header>
+
+        ${hasShootDigitals(shoot) ? renderDigitalsCalloutBannerHtml(shoot) : ""}
 
         ${isTfp ? renderTfpGuideBannerHtml(shoot) : renderExtraEditsBannerHtml()}
 
@@ -7432,6 +7830,17 @@
     if (emptyBtn) {
       emptyBtn.addEventListener("click", returnToGallery);
     }
+
+    container.querySelectorAll("[data-open-digitals]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const targetId = btn.dataset.openDigitals || shoot.id;
+        if (typeof window !== "undefined") {
+          window.location.hash = buildPortalRouteHash(`${targetId}/digitals`);
+        } else {
+          renderShootDigitalsPage(container, shoot);
+        }
+      });
+    });
 
     let noteModal = container.querySelector("#portal-quick-note-modal");
     if (noteModal && noteModal.parentNode !== document.body) {
@@ -8284,17 +8693,42 @@
     }
   }
 
-  async function renderShootDeliveryPage(container, shoot) {
+  async function renderShootDigitalsPage(container, shoot) {
+    return renderShootDeliveryPage(container, shoot, "digitals");
+  }
+
+  async function renderShootDeliveryPage(container, shoot, collectionMode = "delivery") {
     if (!container || !shoot) return;
+    activeShootId = shoot.id;
     if (typeof window !== "undefined") {
       window.scrollTo({ top: 0, behavior: "smooth" });
     }
 
-    const folderId = shoot.deliveryFolderId || extractDriveFolderId(shoot.deliveryDriveUrl || "");
-    const folderUrl = folderId ? `https://drive.google.com/drive/folders/${folderId}` : (shoot.deliveryDriveUrl || "");
-    const safeSlugName = (shoot.clientName || "final-edits").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+    const isDigitalsMode = collectionMode === "digitals";
+    const driveUrlRaw = isDigitalsMode ? (shoot.digitalsDriveUrl || "") : (shoot.deliveryDriveUrl || "");
+    const folderId = isDigitalsMode
+      ? (shoot.digitalsFolderId || extractDriveFolderId(driveUrlRaw))
+      : (shoot.deliveryFolderId || extractDriveFolderId(driveUrlRaw));
+    const folderUrl = folderId ? `https://drive.google.com/drive/folders/${folderId}` : driveUrlRaw;
+    const safeSlugName = (shoot.clientName || (isDigitalsMode ? "digitals" : "final-edits")).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
     const hasProofs = Boolean(shoot.images && shoot.images.length > 0);
+    const hasDelivery = hasShootDelivery(shoot);
+    const hasDigitals = hasShootDigitals(shoot);
     const isPhotographer = isPhotographerAuth();
+    const backToAgency = isAgencyView();
+
+    const kickerText = isDigitalsMode
+      ? "AGENCY DIGITALS &amp; POLAROIDS &middot; FULL RESOLUTION"
+      : "FINAL RETOUCHED COLLECTION";
+    const pillText = isDigitalsMode
+      ? "Digitals &amp; Polaroids"
+      : "Final Retouched Collection";
+    const fallbackHeading = isDigitalsMode
+      ? (shoot.digitalsHeading || shoot.clientName || "agency digitals & polaroids")
+      : (shoot.deliveryHeading || shoot.clientName || "final collection");
+    const countNounSingular = isDigitalsMode ? "Full-Resolution Digital" : "Retouched Portrait";
+    const countNounPlural = isDigitalsMode ? "Full-Resolution Digitals" : "Retouched Portraits";
+    const zipSuffix = isDigitalsMode ? "digitals-polaroids" : "all-edits";
 
     container.innerHTML = `
       <div class="portal-delivery-wrap">
@@ -8303,25 +8737,27 @@
             &larr; ${isPhotographer ? "Master Dashboard" : "Lock Gallery"}
           </button>
           <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-            ${hasProofs ? `<button type="button" class="portal-back-btn" id="delivery-proofs-btn">View Proofs</button>` : ""}
+            ${hasProofs ? `<button type="button" class="portal-back-btn" id="delivery-proofs-btn">${backToAgency ? "&larr; Agency View" : "View Proofs"}</button>` : ""}
+            ${(!isDigitalsMode && hasDigitals) ? `<button type="button" class="portal-top-digitals-pill" id="delivery-switch-digitals-btn">&#10022; Digitals / Polaroids</button>` : ""}
+            ${(isDigitalsMode && hasDelivery && (shoot.deliveryReady || isPhotographer)) ? `<button type="button" class="portal-top-digitals-pill" id="delivery-switch-final-btn">&#10022; Final Edits</button>` : ""}
             <span class="portal-review-quota-pill is-submitted">
               <span class="portal-status-dot"></span>
-              Final Retouched Collection
+              ${pillText}
             </span>
           </div>
         </div>
 
         <div id="delivery-content-root">
           <header class="portal-delivery-header">
-            <span class="portal-delivery-kicker">FINAL RETOUCHED COLLECTION</span>
-            <h1 class="portal-delivery-title">${escapeHtml(shoot.deliveryHeading || shoot.clientName || "final collection")}</h1>
+            <span class="portal-delivery-kicker">${kickerText}</span>
+            <h1 class="portal-delivery-title">${escapeHtml(fallbackHeading)}</h1>
             <p class="portal-delivery-subtitle">
-              ${escapeHtml(shoot.shootTitle || "Loading your finished portraits...")}
+              ${escapeHtml(shoot.shootTitle || (isDigitalsMode ? "Loading your full-resolution digitals..." : "Loading your finished portraits..."))}
             </p>
           </header>
           <div class="portal-delivery-loading">
             <div class="portal-delivery-spinner"></div>
-            <p>Organising Looks, Tone Variations &amp; Grid Layouts from Google Drive...</p>
+            <p>${isDigitalsMode ? "Loading Digitals & Polaroids from Google Drive..." : "Organising Looks, Tone Variations &amp; Grid Layouts from Google Drive..."}</p>
           </div>
         </div>
       </div>
@@ -8343,7 +8779,29 @@
     if (proofsBtn) {
       proofsBtn.addEventListener("click", () => {
         if (typeof window !== "undefined") {
-          window.location.hash = buildPortalRouteHash(`${shoot.id}/proofs`);
+          window.location.hash = buildPortalRouteHash(`${shoot.id}/${backToAgency ? "agency" : "proofs"}`);
+        }
+      });
+    }
+
+    const switchDigitalsBtn = container.querySelector("#delivery-switch-digitals-btn");
+    if (switchDigitalsBtn) {
+      switchDigitalsBtn.addEventListener("click", () => {
+        if (typeof window !== "undefined") {
+          window.location.hash = buildPortalRouteHash(`${shoot.id}/digitals`);
+        } else {
+          renderShootDigitalsPage(container, shoot);
+        }
+      });
+    }
+
+    const switchFinalBtn = container.querySelector("#delivery-switch-final-btn");
+    if (switchFinalBtn) {
+      switchFinalBtn.addEventListener("click", () => {
+        if (typeof window !== "undefined") {
+          window.location.hash = buildPortalRouteHash(`${shoot.id}/delivery`);
+        } else {
+          renderShootDeliveryPage(container, shoot, "delivery");
         }
       });
     }
@@ -8353,8 +8811,8 @@
     if (!folderId) {
       contentRoot.innerHTML = `
         <div class="portal-empty-state">
-          <p class="portal-empty-title">No Google Drive delivery folder linked yet.</p>
-          <p class="portal-empty-desc">Add a Google Drive folder link in Edit Shoot Setup to activate Final Delivery.</p>
+          <p class="portal-empty-title">${isDigitalsMode ? "No Digitals / Polaroids Google Drive folder linked yet." : "No Google Drive delivery folder linked yet."}</p>
+          <p class="portal-empty-desc">${isDigitalsMode ? "Add a Digitals Google Drive folder link in Edit Shoot Setup to activate this page." : "Add a Google Drive folder link in Edit Shoot Setup to activate Final Delivery."}</p>
         </div>
       `;
       return;
@@ -8365,13 +8823,13 @@
       try {
         const res = await fetch(`/api/gdrive-delivery?folderId=${encodeURIComponent(folderId)}`);
         const data = await res.json();
-        if (!res.ok) throw new Error(data.error || "Unable to load Google Drive delivery folder.");
+        if (!res.ok) throw new Error(data.error || "Unable to load Google Drive folder.");
         catalog = data;
         deliveryCatalogCache[folderId] = catalog;
       } catch (err) {
         contentRoot.innerHTML = `
           <div class="portal-empty-state">
-            <p class="portal-empty-title">Couldn't Load Delivery Folder</p>
+            <p class="portal-empty-title">${isDigitalsMode ? "Couldn't Load Digitals Folder" : "Couldn't Load Delivery Folder"}</p>
             <p class="portal-empty-desc">${escapeHtml(err.message || "Check that Google Drive folder sharing is set to Anyone with the link.")}</p>
             ${folderUrl ? `<a href="${escapeHtml(folderUrl)}" target="_blank" rel="noopener noreferrer" class="portal-delivery-btn is-gold" style="margin-top: 16px; display: inline-flex; text-decoration: none;">Open Google Drive Folder &nearr;</a>` : ""}
           </div>
@@ -8380,31 +8838,40 @@
       }
     }
 
-    const customStorageKey = `kh_delivery_custom_${shoot.id}`;
+    const customStorageKey = isDigitalsMode ? `kh_digitals_custom_${shoot.id}` : `kh_delivery_custom_${shoot.id}`;
     let savedCustom = {};
     try {
       const rawCustom = localStorage.getItem(customStorageKey);
       if (rawCustom) savedCustom = JSON.parse(rawCustom) || {};
     } catch (e) {}
 
-    let customHeading = savedCustom.deliveryHeading !== undefined
-      ? savedCustom.deliveryHeading
-      : (shoot.deliveryHeading || shoot.clientName || "final collection");
-    let customHeroFileId = savedCustom.deliveryHeroFileId !== undefined
-      ? savedCustom.deliveryHeroFileId
-      : (shoot.deliveryHeroFileId || "");
+    let customHeading = isDigitalsMode
+      ? (savedCustom.digitalsHeading !== undefined ? savedCustom.digitalsHeading : fallbackHeading)
+      : (savedCustom.deliveryHeading !== undefined ? savedCustom.deliveryHeading : fallbackHeading);
+    let customHeroFileId = isDigitalsMode
+      ? (savedCustom.digitalsHeroFileId !== undefined ? savedCustom.digitalsHeroFileId : (shoot.digitalsHeroFileId || ""))
+      : (savedCustom.deliveryHeroFileId !== undefined ? savedCustom.deliveryHeroFileId : (shoot.deliveryHeroFileId || ""));
 
     let cloudSyncTimer = null;
     function persistDeliveryCustomization() {
       try {
-        localStorage.setItem(customStorageKey, JSON.stringify({
-          deliveryHeading: customHeading,
-          deliveryHeroFileId: customHeroFileId
-        }));
+        localStorage.setItem(customStorageKey, JSON.stringify(
+          isDigitalsMode
+            ? { digitalsHeading: customHeading, digitalsHeroFileId: customHeroFileId }
+            : { deliveryHeading: customHeading, deliveryHeroFileId: customHeroFileId }
+        ));
       } catch (e) {}
       if (shoot.isCustom) {
-        shoot.deliveryHeading = customHeading.trim();
-        shoot.deliveryHeroFileId = customHeroFileId.trim();
+        if (isDigitalsMode) {
+          shoot.digitalsHeading = customHeading.trim();
+          shoot.digitalsHeroFileId = customHeroFileId.trim();
+          if (!hasProofs && customHeroFileId.trim()) {
+            shoot.coverImage = `/api/gdrive-delivery?fileId=${encodeURIComponent(customHeroFileId.trim())}&sz=w1200`;
+          }
+        } else {
+          shoot.deliveryHeading = customHeading.trim();
+          shoot.deliveryHeroFileId = customHeroFileId.trim();
+        }
         saveCustomShoot(shoot);
         clearTimeout(cloudSyncTimer);
         cloudSyncTimer = setTimeout(() => {
@@ -8447,8 +8914,8 @@
     const cardToneOverrides = {};
 
     const countSummary = [
-      `${catalog.totalPortraits} Retouched Portraits`,
-      catalog.looks.length > 0 ? `${catalog.looks.length} ${catalog.looks.length === 1 ? "Look" : "Looks"}` : "",
+      `${catalog.totalPortraits} ${catalog.totalPortraits === 1 ? countNounSingular : countNounPlural}`,
+      catalog.looks.length > 1 ? `${catalog.looks.length} Looks` : (catalog.looks.length === 1 && !isDigitalsMode ? "1 Look" : ""),
       catalog.totalGrids > 0 ? `${catalog.totalGrids} Grid ${catalog.totalGrids === 1 ? "Layout" : "Layouts"}` : ""
     ].filter(Boolean).join(" \u00b7 ");
 
@@ -8749,7 +9216,7 @@
             <div class="portal-delivery-customizer-row">
               <div class="portal-delivery-customizer-field">
                 <label class="portal-delivery-customizer-label" for="delivery-custom-heading-input">Heading Text</label>
-                <input type="text" id="delivery-custom-heading-input" class="portal-delivery-customizer-input" placeholder="final collection (or client name)" value="${escapeHtml(customHeading)}">
+                <input type="text" id="delivery-custom-heading-input" class="portal-delivery-customizer-input" placeholder="${isDigitalsMode ? "agency digitals & polaroids (or client name)" : "final collection (or client name)"}" value="${escapeHtml(customHeading)}">
               </div>
               <div class="portal-delivery-customizer-actions">
                 <button type="button" class="portal-delivery-mini-btn is-gold-outline" id="delivery-toggle-hero-picker-btn">Pick Top Image &darr;</button>
@@ -8770,8 +9237,8 @@
         <!-- Design 01 · Split Hero Cover -->
         <section class="portal-delivery-split-hero">
           <div class="portal-delivery-hero-copy">
-            <span class="portal-delivery-kicker">FINAL RETOUCHED COLLECTION</span>
-            <h1 class="portal-delivery-title" id="delivery-main-heading">${escapeHtml(customHeading || "final collection")}</h1>
+            <span class="portal-delivery-kicker">${kickerText}</span>
+            <h1 class="portal-delivery-title" id="delivery-main-heading">${escapeHtml(customHeading || fallbackHeading)}</h1>
             <p class="portal-delivery-subtitle" id="delivery-subtitle">
               ${escapeHtml(shoot.shootTitle || "")}${shoot.shootTitle ? " &middot; " : ""}<strong>${escapeHtml(countSummary)}</strong>
             </p>
@@ -8904,7 +9371,7 @@
       if (customHeadingInput && mainHeadingEl) {
         customHeadingInput.addEventListener("input", () => {
           customHeading = customHeadingInput.value;
-          mainHeadingEl.textContent = customHeading.trim() || "final collection";
+          mainHeadingEl.textContent = customHeading.trim() || (isDigitalsMode ? "agency digitals & polaroids" : "final collection");
           persistDeliveryCustomization();
           if (customStatusEl) customStatusEl.textContent = "Saved ✓";
         });
@@ -8959,7 +9426,7 @@
         if (btn) {
           btn.addEventListener("click", () => {
             const items = collectVisibleDownloadItems(catalog.looks, true, "all-tones");
-            handleZipDownload(items, btn, `${safeSlugName}-all-edits.zip`);
+            handleZipDownload(items, btn, `${safeSlugName}-${zipSuffix}.zip`);
           });
         }
       });
@@ -8969,7 +9436,7 @@
         if (btn) {
           btn.addEventListener("click", () => {
             const items = collectVisibleDownloadItems(catalog.looks, true, "active-tones");
-            handleCameraRollSave(items, btn, customHeading || shoot.shootTitle || "All Final Edits");
+            handleCameraRollSave(items, btn, customHeading || shoot.shootTitle || (isDigitalsMode ? "Digitals & Polaroids" : "All Final Edits"));
           });
         }
       });
