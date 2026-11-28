@@ -2307,6 +2307,9 @@
 
   async function openShootWithMode(container, shoot, mode, activeSubRoute = null) {
     if (!shoot || !container) return;
+    if (typeof document !== "undefined" && document.activeElement && typeof document.activeElement.blur === "function") {
+      document.activeElement.blur();
+    }
     activeShootId = shoot.id;
     const resolvedMode = mode === "agency" ? "agency" : "client";
     setShootUnlockedMode(shoot.id, resolvedMode);
@@ -2849,7 +2852,6 @@
                     autocomplete="off"
                     autocapitalize="characters"
                     spellcheck="false"
-                    autofocus
                   >
                   <button type="submit" id="shoot-splash-enter-btn" class="portal-shoot-splash__btn">${splashBtnLabel}</button>
                 </div>
@@ -6261,6 +6263,9 @@
     `;
 
     bindGalleryEvents(container, shoot);
+    if (typeof window !== "undefined" && typeof window.scrollTo === "function") {
+      window.scrollTo({ left: 0, top: window.scrollY || 0, behavior: "auto" });
+    }
   }
 
   function renderAllSectionsHtml(shoot) {
