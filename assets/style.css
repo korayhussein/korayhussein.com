@@ -7858,8 +7858,12 @@ body.nav-open .floating-scroll-top-btn {
 
 .portal-top-nav {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
+  gap: 10px 12px;
+  width: 100%;
+  box-sizing: border-box;
   margin-bottom: 24px;
 }
 
@@ -8625,8 +8629,12 @@ body.nav-open .floating-scroll-top-btn {
 
 .portal-review-nav {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
+  gap: 10px 12px;
+  width: 100%;
+  box-sizing: border-box;
   margin-bottom: 24px;
 }
 
@@ -10398,6 +10406,8 @@ body.nav-open .floating-scroll-top-btn {
 .portal-delivery-wrap {
   width: 100%;
   max-width: 1320px;
+  box-sizing: border-box;
+  overflow-x: clip;
   margin: 0 auto;
   padding: 28px 24px 96px;
   color: var(--text);
@@ -10481,6 +10491,8 @@ body.nav-open .floating-scroll-top-btn {
   justify-content: center;
   gap: 8px;
   min-height: 40px;
+  max-width: 100%;
+  box-sizing: border-box;
   padding: 0 18px;
   border-radius: 999px;
   font-size: 11.5px;
@@ -10561,6 +10573,8 @@ body.nav-open .floating-scroll-top-btn {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  max-width: 100%;
+  box-sizing: border-box;
   font-size: 11px;
   letter-spacing: 0.13em;
   text-transform: uppercase;
@@ -10843,6 +10857,9 @@ body.nav-open .floating-scroll-top-btn {
 .portal-delivery-card {
   display: flex;
   flex-direction: column;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
   background: var(--bg-card);
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -10955,9 +10972,11 @@ body.nav-open .floating-scroll-top-btn {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+  min-width: 0;
 }
 
 .portal-delivery-card-fn {
+  min-width: 0;
   font-size: 11.5px;
   color: var(--text);
   letter-spacing: 0.04em;
@@ -11044,6 +11063,9 @@ body.nav-open .floating-scroll-top-btn {
   grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
   gap: 40px;
   align-items: center;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
   padding: 36px 40px;
   margin: 14px auto 36px;
   background: var(--bg-card);
@@ -11122,6 +11144,11 @@ body.nav-open .floating-scroll-top-btn {
   position: absolute;
   left: 12px;
   bottom: 12px;
+  max-width: calc(100% - 24px);
+  box-sizing: border-box;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   padding: 5px 11px;
   border-radius: 999px;
   font-size: 10px;
@@ -11135,6 +11162,9 @@ body.nav-open .floating-scroll-top-btn {
 }
 
 .portal-delivery-bottom-cta {
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
   margin-top: 48px;
   padding: 30px 24px;
   background: var(--bg-card);
@@ -11144,6 +11174,7 @@ body.nav-open .floating-scroll-top-btn {
   flex-direction: column;
   align-items: center;
   text-align: center;
+  overflow: hidden;
 }
 
 /* Photographer Live Delivery Customizer & Builder Top Hero Picker */
@@ -11272,11 +11303,20 @@ body.nav-open .floating-scroll-top-btn {
     padding: 18px 14px 72px;
   }
 
+  .portal-delivery-kicker {
+    letter-spacing: 0.16em;
+    max-width: 100%;
+    text-align: center;
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+
   .portal-delivery-split-hero {
-    grid-template-columns: 1fr;
-    padding: 20px 16px;
+    grid-template-columns: minmax(0, 1fr);
+    padding: 20px 14px;
     gap: 20px;
     margin-bottom: 24px;
+    overflow: hidden;
   }
 
   .portal-delivery-hero-media {
@@ -11291,6 +11331,8 @@ body.nav-open .floating-scroll-top-btn {
   .portal-delivery-hero-copy {
     align-items: center;
     text-align: center;
+    width: 100%;
+    max-width: 100%;
   }
 
   .portal-delivery-dock {
@@ -11300,12 +11342,22 @@ body.nav-open .floating-scroll-top-btn {
   }
 
   .portal-delivery-dock-buttons {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
     width: 100%;
+    max-width: 100%;
   }
 
-  .portal-delivery-dock-buttons.is-hero-stack .portal-delivery-btn {
+  .portal-delivery-bottom-cta {
+    padding: 22px 14px;
+  }
+
+  .portal-delivery-dock-buttons.is-hero-stack .portal-delivery-btn,
+  .portal-delivery-bottom-cta .portal-delivery-btn {
     flex: 0 0 auto;
     width: 100%;
+    max-width: 100%;
     min-height: 42px;
   }
 
@@ -11371,19 +11423,36 @@ body.nav-open .floating-scroll-top-btn {
 
   .portal-delivery-btn {
     flex: 1 1 auto;
-    font-size: 10.5px;
-    padding: 0 12px;
-    min-height: 38px;
+    width: 100%;
+    max-width: 100%;
+    white-space: normal;
+    text-align: center;
+    line-height: 1.35;
+    letter-spacing: 0.08em;
+    font-size: 11px;
+    padding: 10px 14px;
+    min-height: 42px;
   }
 
   .portal-delivery-drive-link {
     width: 100%;
+    max-width: 100%;
+    white-space: normal;
+    text-align: center;
+    line-height: 1.35;
+    letter-spacing: 0.09em;
+    padding: 10px 12px;
     justify-content: center;
   }
 
   .portal-delivery-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 12px;
+  }
+
+  .portal-delivery-grids-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
   }
 
   .portal-delivery-card-footer {
@@ -18598,7 +18667,8 @@ body:has(.portal-shoot-splash) .theme-toggle-btn {
   }
 
   .portal-shoot-splash__split-card {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+    max-width: 100%;
     gap: 24px;
     padding: 22px 18px;
     border-radius: 14px;
@@ -18651,7 +18721,11 @@ body:has(.portal-shoot-splash) .theme-toggle-btn {
 
   .portal-shoot-splash__btn {
     width: 100%;
-    height: 46px;
+    max-width: 100%;
+    white-space: normal;
+    height: auto;
+    min-height: 46px;
+    padding: 12px 16px;
   }
 
   .portal-shoot-splash__label,
