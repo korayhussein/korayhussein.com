@@ -13,6 +13,70 @@
   let selectedInspirationFiles = [];
   let pendingPreselectPkgId = null;
   let preselectScrollTimer = null;
+  let tierDocListenersBound = false;
+
+  function setPkgTierPanelState(rootEl, pkgId, shouldOpen) {
+    const scope = rootEl || document;
+    if (!pkgId) return;
+    if (shouldOpen) closeAllOpenTierPanels(scope, pkgId);
+
+    scope.querySelectorAll(".bm-pkg-tiers-panel").forEach((panel) => {
+      if (panel.dataset.pkgId !== pkgId) return;
+      panel.hidden = !shouldOpen;
+      panel.classList.toggle("is-open", Boolean(shouldOpen));
+      const itemEl = panel.closest(".bm-plain-pkg-item");
+      if (itemEl) itemEl.classList.toggle("has-open-tiers", Boolean(shouldOpen));
+    });
+
+    scope.querySelectorAll("[data-tier-toggle]").forEach((trigger) => {
+      if (trigger.getAttribute("data-tier-toggle") !== pkgId) return;
+      trigger.setAttribute("aria-expanded", shouldOpen ? "true" : "false");
+    });
+  }
+
+  function closeAllOpenTierPanels(rootEl, exceptPkgId) {
+    const scope = rootEl || document;
+    scope.querySelectorAll(".bm-pkg-tiers-panel").forEach((panel) => {
+      const pid = panel.dataset.pkgId || "";
+      if (exceptPkgId && pid === exceptPkgId) return;
+      panel.hidden = true;
+      panel.classList.remove("is-open");
+      const itemEl = panel.closest(".bm-plain-pkg-item");
+      if (itemEl) itemEl.classList.remove("has-open-tiers");
+    });
+
+    scope.querySelectorAll("[data-tier-toggle]").forEach((trigger) => {
+      const pid = trigger.getAttribute("data-tier-toggle") || "";
+      if (exceptPkgId && pid === exceptPkgId) return;
+      trigger.setAttribute("aria-expanded", "false");
+    });
+  }
+
+  function ensureTierDocumentListeners() {
+    if (tierDocListenersBound) return;
+    tierDocListenersBound = true;
+
+    document.addEventListener("click", (e) => {
+      const target = e.target;
+      if (!target || typeof target.closest !== "function") return;
+      if (target.closest(".bm-pkg-tiers-panel") || target.closest("[data-tier-toggle]")) return;
+      closeAllOpenTierPanels(document);
+    });
+
+    document.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape") return;
+      const openPanel = document.querySelector(".bm-pkg-tiers-panel:not([hidden])");
+      if (!openPanel) return;
+      const pkgId = openPanel.dataset.pkgId || "";
+      const wasFocusInside = Boolean(document.activeElement && openPanel.contains(document.activeElement));
+      closeAllOpenTierPanels(document);
+      if (wasFocusInside && pkgId) {
+        const infoBtn = Array.from(document.querySelectorAll(".bm-tier-info-btn[data-tier-toggle]"))
+          .find((el) => el.getAttribute("data-tier-toggle") === pkgId);
+        if (infoBtn && typeof infoBtn.focus === "function") infoBtn.focus();
+      }
+    });
+  }
 
   window.getSelectedInspirationFiles = function() {
     return Array.isArray(selectedInspirationFiles) ? selectedInspirationFiles : [];
@@ -172,22 +236,82 @@
       `;
     }
 
-    const baseOpt = (Array.isArray(pkg.options) && pkg.options[0]) || null;
+    const tierOptions = Array.isArray(pkg.options)
+      ? pkg.options.filter((opt) => opt && (Number(opt.price) > 0 || opt.countText || opt.label))
+      : [];
+    const addOns = Array.isArray(pkg.addOns)
+      ? pkg.addOns.filter((addon) => addon && (Number(addon.price) > 0 || addon.label))
+      : [];
+    const baseOpt = tierOptions[0] || null;
     const basePrice = (baseOpt && Number(baseOpt.price) > 0)
       ? formatPrice(baseOpt.price)
       : String(pkg.price || "").replace(/^from\s+/i, "");
     const hasHigherTiers = (typeof pkg.showHigherTiersNote === "boolean")
       ? pkg.showHigherTiersNote
-      : (Array.isArray(pkg.options) && pkg.options.length > 1);
+      : (tierOptions.length > 1);
+    const showTierInfo = tierOptions.length > 1;
+    const pkgId = String(pkg.id || pkg.title || "package");
+    const panelId = `bm-tiers-panel-${pkgId.replace(/[^a-z0-9_-]/gi, "-").toLowerCase()}`;
     const baseCount = (baseOpt && baseOpt.countText) ? baseOpt.countText : "";
     const metaParts = [pkg.details, baseCount].filter(Boolean).join(" \u00b7 ");
+
+    const tierNoteHtml = (hasHigherTiers && higherTiersNote)
+      ? (showTierInfo
+        ? ` <span class="bm-plain-tier-note is-interactive" role="button" tabindex="0" data-tier-toggle="${escapeHtml(pkgId)}" aria-expanded="false" aria-controls="${escapeHtml(panelId)}">(${escapeHtml(higherTiersNote)})</span>`
+        : ` <span class="bm-plain-tier-note">(${escapeHtml(higherTiersNote)})</span>`)
+      : "";
+
+    const infoBtnHtml = showTierInfo
+      ? ` <button type="button" class="bm-tier-info-btn" data-tier-toggle="${escapeHtml(pkgId)}" aria-expanded="false" aria-controls="${escapeHtml(panelId)}" aria-label="View package options for ${escapeHtml(pkg.title)}" title="View package options"><span class="bm-tier-info-glyph" aria-hidden="true">i</span></button>`
+      : "";
+
+    let tiersPanelHtml = "";
+    if (showTierInfo) {
+      const tierRowsHtml = tierOptions.map((opt, idx) => {
+        const optName = (opt.countText || opt.label || `Package ${idx + 1}`).trim();
+        const optPrice = Number(opt.price) > 0
+          ? formatPrice(opt.price)
+          : String(opt.priceFormatted || "").trim();
+        return `
+          <li class="bm-pkg-tier-row">
+            <span class="bm-pkg-tier-name">${escapeHtml(optName)}</span>
+            <span class="bm-pkg-tier-dots" aria-hidden="true"></span>
+            <span class="bm-pkg-tier-price">${escapeHtml(optPrice)}</span>
+          </li>
+        `;
+      }).join("");
+
+      const addOnsHtml = addOns.map((addon) => {
+        const addonLabel = String(addon.label || "add-on").trim();
+        const addonPrice = Number(addon.price) > 0 ? `+${formatPrice(addon.price)}` : "";
+        return `
+          <p class="bm-pkg-tiers-addon">
+            Optional add-on: <span>${escapeHtml(addonLabel)}</span>${addonPrice ? ` <strong>${escapeHtml(addonPrice)}</strong>` : ""}
+          </p>
+        `;
+      }).join("");
+
+      tiersPanelHtml = `
+        <div class="bm-pkg-tiers-panel" id="${escapeHtml(panelId)}" data-pkg-id="${escapeHtml(pkgId)}" role="region" aria-label="${escapeHtml(pkg.title)} package options" hidden>
+          <div class="bm-pkg-tiers-head">
+            <span class="bm-pkg-tiers-kicker">package options</span>
+            <button type="button" class="bm-pkg-tiers-close" data-tier-close="${escapeHtml(pkgId)}" aria-label="Close package options">&times;</button>
+          </div>
+          <ul class="bm-pkg-tiers-list">
+            ${tierRowsHtml}
+          </ul>
+          ${addOnsHtml}
+        </div>
+      `;
+    }
 
     return `
       <div class="bm-plain-pkg-item">
         <h3>${escapeHtml(pkg.title)}</h3>
         <p class="bm-plain-pkg-price">
-          <strong>${escapeHtml(basePrice)}</strong>${hasHigherTiers && higherTiersNote ? ` <span class="bm-plain-tier-note">(${escapeHtml(higherTiersNote)})</span>` : ""}${metaParts ? ` <span class="bm-plain-pkg-meta">&middot; ${escapeHtml(metaParts)}</span>` : ""}
+          <strong>${escapeHtml(basePrice)}</strong>${infoBtnHtml}${tierNoteHtml}${metaParts ? ` <span class="bm-plain-pkg-meta">&middot; ${escapeHtml(metaParts)}</span>` : ""}
         </p>
+        ${tiersPanelHtml}
         <p class="bm-plain-pkg-desc">${escapeHtml(descText)}</p>
       </div>
     `;
@@ -401,6 +525,46 @@
     }
 
     setupDropzone(wrap);
+    ensureTierDocumentListeners();
+
+    const pkgsSection = wrap.querySelector("#book-shoot-section");
+    if (pkgsSection) {
+      pkgsSection.addEventListener("click", (e) => {
+        const target = e.target;
+        if (!target || typeof target.closest !== "function") return;
+        const toggleTrigger = target.closest("[data-tier-toggle]");
+        if (toggleTrigger) {
+          e.preventDefault();
+          e.stopPropagation();
+          const pkgId = toggleTrigger.getAttribute("data-tier-toggle") || "";
+          const isCurrentlyExpanded = toggleTrigger.getAttribute("aria-expanded") === "true";
+          setPkgTierPanelState(wrap, pkgId, !isCurrentlyExpanded);
+          return;
+        }
+        const closeTrigger = target.closest("[data-tier-close]");
+        if (closeTrigger) {
+          e.preventDefault();
+          e.stopPropagation();
+          const pkgId = closeTrigger.getAttribute("data-tier-close") || "";
+          setPkgTierPanelState(wrap, pkgId, false);
+          const infoBtn = Array.from(wrap.querySelectorAll(".bm-tier-info-btn[data-tier-toggle]"))
+            .find((el) => el.getAttribute("data-tier-toggle") === pkgId);
+          if (infoBtn && typeof infoBtn.focus === "function") infoBtn.focus();
+        }
+      });
+
+      pkgsSection.addEventListener("keydown", (e) => {
+        if (e.key !== "Enter" && e.key !== " ") return;
+        const target = e.target;
+        if (!target || typeof target.closest !== "function") return;
+        const noteTrigger = target.closest(".bm-plain-tier-note[data-tier-toggle]");
+        if (!noteTrigger) return;
+        e.preventDefault();
+        const pkgId = noteTrigger.getAttribute("data-tier-toggle") || "";
+        const isCurrentlyExpanded = noteTrigger.getAttribute("aria-expanded") === "true";
+        setPkgTierPanelState(wrap, pkgId, !isCurrentlyExpanded);
+      });
+    }
 
     // Handle pre-selected package from legacy route #/book-me/:pkgId
     if (preselectPkgId && selectEl) {
@@ -465,6 +629,8 @@
         if (mainEl) {
           const savedScrollY = window.scrollY;
           const activeId = document.activeElement && document.activeElement.id ? document.activeElement.id : null;
+          const openTierPanel = mainEl.querySelector(".bm-pkg-tiers-panel:not([hidden])");
+          const openTierPkgId = openTierPanel ? (openTierPanel.dataset.pkgId || "") : "";
           const prevNameEl = mainEl.querySelector("#bm-enq-name");
           const prevEmailEl = mainEl.querySelector("#bm-enq-email");
           const prevSelectEl = mainEl.querySelector("#bm-optional-package-select");
@@ -479,6 +645,7 @@
 
           const shouldReplayPreselect = Boolean(pendingPreselectPkgId && savedScrollY < 100);
           renderSimpleBookMePage(mainEl, shouldReplayPreselect ? pendingPreselectPkgId : null);
+          if (openTierPkgId) setPkgTierPanelState(mainEl, openTierPkgId, true);
 
           const nextNameEl = mainEl.querySelector("#bm-enq-name");
           const nextEmailEl = mainEl.querySelector("#bm-enq-email");

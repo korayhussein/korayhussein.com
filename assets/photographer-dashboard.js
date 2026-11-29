@@ -5762,6 +5762,27 @@
                         </label>
                       </div>
 
+                      ${!pkg.isCustomQuote ? (() => {
+                        const extraTiers = Array.isArray(pkg.options) ? pkg.options.slice(1) : [];
+                        return `
+                          <div style="margin-bottom:14px; padding:12px; border:1px solid var(--border); border-radius:8px; background:rgba(255,255,255,0.02);">
+                            <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:8px;">
+                              <label class="kh-label" style="font-size:12px; margin:0;">Additional Package Tiers (shown in &lsquo;i&rsquo; info panel)</label>
+                              <button type="button" class="kh-btn kh-btn-ghost bm-add-tier-btn" data-pkg-id="${pkg.id}" style="padding:5px 10px; font-size:12px;">+ Add tier</button>
+                            </div>
+                            <div class="bm-pkg-extra-tiers-list" data-pkg-id="${pkg.id}">
+                              ${extraTiers.length ? extraTiers.map((opt) => `
+                                <div class="bm-extra-tier-row" style="display:grid; grid-template-columns:minmax(0,1fr) 110px auto; gap:8px; align-items:center; margin-bottom:8px;">
+                                  <input type="text" class="kh-input bm-extra-tier-count" value="${escapeHtml(opt.countText || opt.label || '')}" placeholder="e.g. 12 edited images">
+                                  <input type="number" class="kh-input bm-extra-tier-price" value="${Number(opt.price) || ''}" min="0" step="10" placeholder="Price £">
+                                  <button type="button" class="kh-btn kh-btn-ghost bm-remove-tier-btn" style="padding:7px 10px; font-size:12px;">Remove</button>
+                                </div>
+                              `).join("") : `<div class="bm-extra-tiers-empty" style="font-size:12px; color:var(--text-muted); margin-bottom:4px;">No additional tiers configured.</div>`}
+                            </div>
+                          </div>
+                        `;
+                      })() : ""}
+
                       <div>
                         <label class="kh-label" style="font-size:12px;">Package Description *</label>
                         <textarea class="kh-textarea bm-pkg-fulldesc-input" data-pkg-id="${pkg.id}" rows="3" placeholder="Package description shown on Book Me page...">${escapeHtml(pkg.fullDesc || pkg.desc || '')}</textarea>
@@ -7411,6 +7432,41 @@
             showToast("Package Finder settings saved & synced ✓");
           });
         }
+
+        if (!mount._khTierDelegationBound) {
+          mount._khTierDelegationBound = true;
+          mount.addEventListener("click", (e) => {
+            const addTierBtn = e.target.closest(".bm-add-tier-btn");
+            if (addTierBtn) {
+              const pkgId = addTierBtn.dataset.pkgId;
+              const card = addTierBtn.closest(".kh-bm-pkg-editor-card") || mount;
+              const list = card.querySelector(`.bm-pkg-extra-tiers-list[data-pkg-id="${pkgId}"]`);
+              if (list) {
+                const emptyHint = list.querySelector(".bm-extra-tiers-empty");
+                if (emptyHint) emptyHint.remove();
+                const row = document.createElement("div");
+                row.className = "bm-extra-tier-row";
+                row.style.cssText = "display:grid; grid-template-columns:minmax(0,1fr) 110px auto; gap:8px; align-items:center; margin-bottom:8px;";
+                row.innerHTML = `
+                  <input type="text" class="kh-input bm-extra-tier-count" placeholder="e.g. 12 edited images">
+                  <input type="number" class="kh-input bm-extra-tier-price" min="0" step="10" placeholder="Price £">
+                  <button type="button" class="kh-btn kh-btn-ghost bm-remove-tier-btn" style="padding:7px 10px; font-size:12px;">Remove</button>
+                `;
+                list.appendChild(row);
+              }
+              return;
+            }
+            const removeTierBtn = e.target.closest(".bm-remove-tier-btn");
+            if (removeTierBtn) {
+              const list = removeTierBtn.closest(".bm-pkg-extra-tiers-list");
+              const row = removeTierBtn.closest(".bm-extra-tier-row");
+              if (row) row.remove();
+              if (list && !list.querySelector(".bm-extra-tier-row")) {
+                list.innerHTML = `<div class="bm-extra-tiers-empty" style="font-size:12px; color:var(--text-muted); margin-bottom:4px;">No additional tiers configured.</div>`;
+              }
+            }
+          });
+        }
       }
 
       // =========================================================
@@ -8426,6 +8482,28 @@
               pkg.options[0].price = priceVal;
               pkg.options[0].priceFormatted = `£${priceVal}`;
               if (baseCountInp) pkg.options[0].countText = baseCountInp.value.trim();
+
+              const tiersListEl = card.querySelector(".bm-pkg-extra-tiers-list");
+              if (tiersListEl) {
+                const prevExtras = pkg.options.slice(1);
+                const newExtras = [];
+                tiersListEl.querySelectorAll(".bm-extra-tier-row").forEach((row, idx) => {
+                  const countVal = (row.querySelector(".bm-extra-tier-count")?.value || "").trim();
+                  const priceNum = parseFloat(row.querySelector(".bm-extra-tier-price")?.value || "0") || 0;
+                  if (!countVal && priceNum <= 0) return;
+                  const prev = prevExtras[idx] || {};
+                  newExtras.push({
+                    ...prev,
+                    id: prev.id || `tier-${idx + 2}`,
+                    label: prev.label || countVal || `tier ${idx + 2}`,
+                    countText: countVal,
+                    price: priceNum,
+                    priceFormatted: `£${priceNum}`
+                  });
+                });
+                pkg.options = [pkg.options[0], ...newExtras];
+              }
+
               if (higherToggle) pkg.showHigherTiersNote = Boolean(higherToggle.checked);
               pkg.price = pkg.showHigherTiersNote ? `from £${priceVal}` : `£${priceVal}`;
             }
