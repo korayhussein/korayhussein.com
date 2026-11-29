@@ -9660,11 +9660,12 @@ body.nav-open .floating-scroll-top-btn {
   }
 
   .portal-tone-pill-group {
-    display: flex;
-    flex: 1;
+    display: inline-flex;
+    flex: 0 1 auto;
     flex-wrap: wrap;
     max-width: 100%;
     justify-content: flex-end;
+    border-radius: 16px;
   }
 
   .portal-tone-btn {
@@ -13131,6 +13132,93 @@ body.nav-open .floating-scroll-top-btn {
 
 .portal-version-rename-input:focus {
   background: rgba(255, 255, 255, 0.08);
+}
+
+/* Per-Look Default Starting Tone Selector in Builder */
+.portal-look-default-tone-block {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--border);
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.portal-look-default-tone-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  max-width: 100%;
+}
+
+.portal-look-default-tone-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 13px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text-muted);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s var(--ease);
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.portal-look-default-tone-btn:hover {
+  border-color: rgba(209, 180, 140, 0.55);
+  color: var(--text);
+}
+
+.portal-look-default-tone-btn.is-active {
+  background: rgba(209, 180, 140, 0.16);
+  border-color: #d1b48c;
+  color: #f3dfc1;
+  box-shadow: 0 0 0 1px rgba(209, 180, 140, 0.25);
+}
+
+[data-theme="light"] .portal-look-default-tone-btn.is-active {
+  background: rgba(140, 107, 54, 0.14);
+  border-color: #8c6b36;
+  color: #6e5224;
+}
+
+.portal-default-tone-star {
+  font-size: 12px;
+  line-height: 1;
+  color: #d1b48c;
+}
+
+[data-theme="light"] .portal-default-tone-star {
+  color: #8c6b36;
+}
+
+.portal-default-tone-tag {
+  font-size: 9.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(209, 180, 140, 0.22);
+  color: #f3dfc1;
+}
+
+[data-theme="light"] .portal-default-tone-tag {
+  background: rgba(140, 107, 54, 0.18);
+  color: #6e5224;
+}
+
+.portal-look-default-tone-note {
+  margin: 4px 0 0;
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  color: var(--text-muted);
+  line-height: 1.45;
 }
 
 .portal-edit-setup-nav-btn {

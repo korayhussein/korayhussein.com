@@ -14,7 +14,17 @@
   let activeShootId = null;
   let portalViewMode = "client"; // "client" | "agency"
   let globalTone = "colour"; // "colour" | "bw" | "faded-bw"
+  let globalToneOverride = null; // null = respect per-look defaultTone; string = visitor explicitly chose a baseline tone
+  let toneStateShootId = null;   // tracks which shootId owns current itemTones / globalToneOverride
   let itemTones = {}; // filename -> "colour" | "bw" | "faded-bw"
+
+  function resetShootToneViewState(shootId, force = false) {
+    if (force || toneStateShootId !== shootId) {
+      toneStateShootId = shootId || null;
+      globalToneOverride = null;
+      itemTones = {};
+    }
+  }
   let itemNotes = {}; // filename -> note string
   let selectedMap = new Map(); // key `${filename}::${tone}` -> { id, filename, tone, src }
   let agencySelectedMap = new Map(); // key `${filename}::${tone}` -> { id, filename, tone, src }
@@ -2009,6 +2019,11 @@
         sec.images.forEach(img => {
           img.section = sec.title;
           img.sectionId = sec.id;
+          if (sec.defaultTone) {
+            img.sectionDefaultTone = sec.defaultTone;
+          } else {
+            delete img.sectionDefaultTone;
+          }
           flat.push(img);
         });
       });
@@ -2059,12 +2074,76 @@
     return prepareShootData(shoot);
   }
 
+  function getCanonicalToneSortOrder(toneKey) {
+    const k = String(toneKey || "").toLowerCase().trim();
+    if (!k) return 10;
+    if (k.includes("faded") || k === "matte") return 3;
+    if (k.includes("bnw") || k.includes("b&w") || k === "bw" || k.includes("black-and-white") || k.includes("black-white") || k.includes("mono")) return 2;
+    if (k.includes("colou") || k.includes("color") || k === "standard") return 1;
+    if (k.includes("warm") || k.includes("sepia")) return 4;
+    return 10;
+  }
+
+  function sortToneKeysCanonically(keys) {
+    if (!Array.isArray(keys)) return [];
+    const unique = [];
+    keys.forEach(k => {
+      if (k && !unique.includes(k)) unique.push(k);
+    });
+    return unique.sort((a, b) => getCanonicalToneSortOrder(a) - getCanonicalToneSortOrder(b));
+  }
+
+  function matchAvailableToneKey(availableKeys, desiredTone) {
+    if (!desiredTone || !Array.isArray(availableKeys) || availableKeys.length === 0) return null;
+    if (availableKeys.includes(desiredTone)) return desiredTone;
+    const lowerDesired = String(desiredTone).toLowerCase().trim();
+    const ciMatch = availableKeys.find(k => String(k).toLowerCase().trim() === lowerDesired);
+    if (ciMatch) return ciMatch;
+    const desiredInfo = detectTone(desiredTone);
+    if (desiredInfo && desiredInfo.key) {
+      const aliasMatch = availableKeys.find(k => {
+        const kInfo = detectTone(k);
+        return kInfo && kInfo.key === desiredInfo.key;
+      });
+      if (aliasMatch) return aliasMatch;
+    }
+    return null;
+  }
+
+  function resolveInitialLookDefaultTone(toneKeys, lookTitle, preferredTone) {
+    const keys = (Array.isArray(toneKeys) && toneKeys.length > 0) ? toneKeys : ["colour"];
+    if (preferredTone) {
+      const m = matchAvailableToneKey(keys, preferredTone);
+      if (m) return m;
+    }
+    if (lookTitle) {
+      const titleTone = detectTone(lookTitle);
+      if (titleTone) {
+        const m = matchAvailableToneKey(keys, titleTone.key);
+        if (m) return m;
+      }
+    }
+    return matchAvailableToneKey(keys, "colour") || keys[0] || "colour";
+  }
+
+  function getSectionDefaultToneForImage(imgObj, shoot) {
+    if (!imgObj) return null;
+    if (imgObj.sectionDefaultTone) return imgObj.sectionDefaultTone;
+    if (shoot && Array.isArray(shoot.sections)) {
+      const sec = shoot.sections.find(s =>
+        s && ((imgObj.sectionId && s.id === imgObj.sectionId) || (imgObj.section && s.title === imgObj.section))
+      );
+      if (sec && sec.defaultTone) return sec.defaultTone;
+    }
+    return null;
+  }
+
   // Get available tone versions for a specific image
   function getAvailableTonesForImage(imgObj) {
     if (!imgObj) return ["colour"];
     if (imgObj.versions && typeof imgObj.versions === "object") {
       const keys = Object.keys(imgObj.versions).filter(k => !!imgObj.versions[k]);
-      if (keys.length > 0) return keys;
+      if (keys.length > 0) return sortToneKeysCanonically(keys);
     }
     return ["colour"];
   }
@@ -2162,14 +2241,12 @@
 
   window.resolveClientPortalImageSrc = resolveImageSrc;
 
-  // Get currently viewed tone for an image (respecting available tones)
+  // Get currently viewed tone for an image (respecting available tones & per-look defaultTone)
   function getImageActiveTone(filename, shoot) {
     let imgObj = null;
-    if (shoot && shoot.images) {
-      imgObj = shoot.images.find(i => i.filename === filename);
-    } else if (activeShootId) {
-      const s = getShootById(activeShootId);
-      if (s && s.images) imgObj = s.images.find(i => i.filename === filename);
+    const resolvedShoot = shoot || (activeShootId ? getShootById(activeShootId) : null);
+    if (resolvedShoot && resolvedShoot.images) {
+      imgObj = resolvedShoot.images.find(i => i.filename === filename);
     }
     const available = getAvailableTonesForImage(imgObj);
 
@@ -2177,8 +2254,18 @@
     if (custom && available.includes(custom)) {
       return custom;
     }
-    if (available.includes(globalTone)) {
-      return globalTone;
+    if (globalToneOverride) {
+      const overrideMatch = matchAvailableToneKey(available, globalToneOverride);
+      if (overrideMatch) return overrideMatch;
+    }
+    const secDef = getSectionDefaultToneForImage(imgObj, resolvedShoot);
+    if (secDef) {
+      const secMatch = matchAvailableToneKey(available, secDef);
+      if (secMatch) return secMatch;
+    }
+    const globalMatch = matchAvailableToneKey(available, globalTone);
+    if (globalMatch) {
+      return globalMatch;
     }
     return available[0] || "colour";
   }
@@ -2311,6 +2398,7 @@
       document.activeElement.blur();
     }
     activeShootId = shoot.id;
+    resetShootToneViewState(shoot.id);
     const resolvedMode = mode === "agency" ? "agency" : "client";
     setShootUnlockedMode(shoot.id, resolvedMode);
     portalViewMode = resolvedMode;
@@ -2482,6 +2570,7 @@
       portalViewMode = (sessionUnlocked === "agency" || ((subRoute === "agency" || hasQueryAgency) && isPhotographerAuth()))
         ? "agency"
         : "client";
+      resetShootToneViewState(shoot.id);
       filterMode = "all";
       showSelectedOnly = false;
 
@@ -4077,22 +4166,30 @@
 
     // Build Looks array dynamically
     const constructedLooks = Array.from(looksMap.values()).map((l, idx) => {
-      const toneKeysArr = Array.from(l.toneKeys);
-      const toneLabelsArr = Array.from(l.toneLabels.values());
+      const toneKeysArr = sortToneKeysCanonically(Array.from(l.toneKeys));
+      const toneLabelsArr = toneKeysArr.map(k => l.toneLabels.get(k) || getToneLabel(k));
+      const lookTitle = l.title.charAt(0).toUpperCase() + l.title.slice(1);
+      const defaultTone = resolveInitialLookDefaultTone(toneKeysArr, lookTitle, null);
 
       let tonesNote = toneLabelsArr.length > 1
         ? `${toneLabelsArr.length} Versions: ${toneLabelsArr.join(" & ")}`
         : (toneLabelsArr[0] || "Standard Version");
 
       const files = Array.from(l.itemsMap.values());
+      files.forEach(item => {
+        if (item.versionUrls && item.versionUrls[defaultTone]) {
+          item.previewUrl = item.versionUrls[defaultTone];
+        }
+      });
       files.sort(naturalSortFilenames);
 
       return {
         id: `look-${idx + 1}`,
-        title: l.title.charAt(0).toUpperCase() + l.title.slice(1),
+        title: lookTitle,
         description: tonesNote,
         toneKeys: toneKeysArr,
         toneLabels: toneLabelsArr,
+        defaultTone: defaultTone,
         files: files
       };
     });
@@ -4183,6 +4280,7 @@
         toneKeys: ["colour"],
         customToneLabels: {},
         toneLabels: ["Colour"],
+        defaultTone: "colour",
         files: []
       }
     ];
@@ -4190,6 +4288,11 @@
     if (existingShoot && existingShoot.sections && existingShoot.sections.length > 0) {
       initialLooks = existingShoot.sections.map((sec, idx) => {
         const toneKeysSet = new Set();
+        if (Array.isArray(sec.toneKeys)) {
+          sec.toneKeys.forEach(tKey => {
+            if (tKey) toneKeysSet.add(tKey);
+          });
+        }
         const toneLabelsMap = { ...(existingShoot.customToneLabels || {}), ...(sec.customToneLabels || {}) };
         
         const files = (sec.images || []).map(img => {
@@ -4210,7 +4313,8 @@
               vUrls[tKey] = url;
             });
           }
-          const primaryTone = Array.from(toneKeysSet)[0] || "colour";
+          const availArr = sortToneKeysCanonically(Array.from(toneKeysSet));
+          const primaryTone = matchAvailableToneKey(availArr, sec.defaultTone) || availArr[0] || "colour";
           let pUrl = resolveImageSrc(img, primaryTone) || img.src || "";
           if (typeof pUrl === "string" && (pUrl.startsWith("blobKey:") || pUrl.startsWith("blob:"))) {
             if (primaryBlobKey && blobUrlCache[primaryBlobKey]) {
@@ -4232,8 +4336,9 @@
 
         files.sort(naturalSortFilenames);
 
-        const toneKeysArr = Array.from(toneKeysSet);
+        const toneKeysArr = sortToneKeysCanonically(Array.from(toneKeysSet));
         if (toneKeysArr.length === 0) toneKeysArr.push("colour");
+        const resolvedDefaultTone = resolveInitialLookDefaultTone(toneKeysArr, sec.title, sec.defaultTone);
 
         return {
           id: sec.id || `look-${idx + 1}`,
@@ -4242,6 +4347,8 @@
           toneKeys: toneKeysArr,
           customToneLabels: toneLabelsMap,
           toneLabels: toneKeysArr.map(k => toneLabelsMap[k] || getToneLabel(k, existingShoot)),
+          defaultTone: resolvedDefaultTone,
+          userChoseDefaultTone: Boolean(sec.defaultTone),
           files: files
         };
       });
@@ -4534,7 +4641,7 @@
               <div class="portal-builder-section-header">
                 <div>
                   <h3 class="portal-builder-section-title">03 &middot; Gallery Sections & Looks</h3>
-                  <p class="portal-builder-section-desc">Fine-tune your sections below. Each look can have its own title, description, and tone versions (Colour only, Colour + B&W, or 3 Tones).</p>
+                  <p class="portal-builder-section-desc">Fine-tune your sections below. Each look can have its own title, description, tone versions, and default starting tone (e.g. start Look 1 in BNW and Look 2 in Colour).</p>
                 </div>
                 <button type="button" class="portal-add-look-btn" id="builder-add-look-btn">+ Add Another Look</button>
               </div>
@@ -4568,7 +4675,14 @@
     }
 
     function renderLooksListHtml() {
-      return builderState.looks.map((look, idx) => `
+      return builderState.looks.map((look, idx) => {
+        const keys = sortToneKeysCanonically((look.toneKeys && look.toneKeys.length > 0) ? look.toneKeys : ["colour"]);
+        const activeDefaultTone = resolveInitialLookDefaultTone(keys, look.title, look.defaultTone);
+        const getCurToneLabel = (k) => (look.customToneLabels && look.customToneLabels[k])
+          || (builderState.customToneLabels && builderState.customToneLabels[k])
+          || getToneLabel(k, existingShoot);
+
+        return `
         <div class="portal-look-card" data-look-idx="${idx}">
           <div class="portal-look-card-header">
             <div class="portal-look-card-title-wrap">
@@ -4598,33 +4712,62 @@
                   <span class="portal-form-sublabel">Click to rename for client display:</span>
                 </div>
                 <div class="portal-detected-versions-wrap">
-                  ${(() => {
-                    const keys = (look.toneKeys && look.toneKeys.length > 0) ? look.toneKeys : ["colour"];
-                    return keys.map(k => {
-                      const curLabel = (look.customToneLabels && look.customToneLabels[k])
-                        || (builderState.customToneLabels && builderState.customToneLabels[k])
-                        || getToneLabel(k, existingShoot);
-                      const shortTag = getToneShort(k, existingShoot);
-                      return `
-                        <div class="portal-version-rename-tag" title="Click to rename version for client proofing">
-                          <span class="portal-version-dot"></span>
-                          <span class="portal-version-key-badge">${shortTag}</span>
-                          <input 
-                            type="text" 
-                            class="portal-version-rename-input" 
-                            data-look-idx="${idx}" 
-                            data-tone-key="${k}" 
-                            value="${curLabel}" 
-                            placeholder="${getToneLabel(k)}" 
-                            title="Click to rename this version"
-                            aria-label="Rename ${shortTag} version"
-                          />
-                        </div>
-                      `;
-                    }).join("");
-                  })()}
+                  ${keys.map(k => {
+                    const curLabel = getCurToneLabel(k);
+                    const shortTag = getToneShort(k, existingShoot);
+                    return `
+                      <div class="portal-version-rename-tag" title="Click to rename version for client proofing">
+                        <span class="portal-version-dot"></span>
+                        <span class="portal-version-key-badge">${shortTag}</span>
+                        <input 
+                          type="text" 
+                          class="portal-version-rename-input" 
+                          data-look-idx="${idx}" 
+                          data-tone-key="${k}" 
+                          value="${curLabel}" 
+                          placeholder="${getToneLabel(k)}" 
+                          title="Click to rename this version"
+                          aria-label="Rename ${shortTag} version"
+                        />
+                      </div>
+                    `;
+                  }).join("")}
                 </div>
               </div>
+            </div>
+
+            <div class="portal-look-default-tone-block">
+              ${keys.length > 1 ? `
+                <div class="portal-tone-label-row">
+                  <label class="portal-form-label">Default Starting Tone</label>
+                  <span class="portal-form-sublabel">Clients see this version first for Look 0${idx + 1}:</span>
+                </div>
+                <div class="portal-look-default-tone-pills" role="group" aria-label="Default starting tone for Look ${idx + 1}">
+                  ${keys.map(k => {
+                    const isDef = activeDefaultTone === k;
+                    const curLabel = getCurToneLabel(k);
+                    return `
+                      <button
+                        type="button"
+                        class="portal-look-default-tone-btn ${isDef ? "is-active" : ""}"
+                        data-look-idx="${idx}"
+                        data-default-tone="${escapeHtml(k)}"
+                        aria-pressed="${isDef ? "true" : "false"}"
+                      >
+                        <span class="portal-default-tone-star">${isDef ? "&#9733;" : "&#9734;"}</span>
+                        <span class="portal-default-tone-name" data-look-idx="${idx}" data-tone-label-for="${escapeHtml(k)}">${escapeHtml(curLabel)}</span>
+                        ${isDef ? `<span class="portal-default-tone-tag">Starts Here</span>` : ""}
+                      </button>
+                    `;
+                  }).join("")}
+                </div>
+              ` : `
+                <p class="portal-look-default-tone-note">
+                  ${look.files && look.files.length > 0
+                    ? `Single version uploaded &mdash; Look 0${idx + 1} will open in <strong class="portal-default-tone-name" data-look-idx="${idx}" data-tone-label-for="${escapeHtml(keys[0])}">${escapeHtml(getCurToneLabel(keys[0]))}</strong>.`
+                    : "Import or drop multi-tone folders (e.g. Colour &amp; BNW) to choose which tone this look starts in."}
+                </p>
+              `}
             </div>
 
             <!-- Upload Photos Dropzone -->
@@ -4634,7 +4777,7 @@
                 <div class="portal-dropzone-inner">
                   <span class="portal-dropzone-icon">&#128247;</span>
                   <p class="portal-dropzone-text">Drag &amp; drop photos here, or <button type="button" class="portal-browse-link" data-look-idx="${idx}">browse files</button></p>
-                  <span class="portal-dropzone-sub">Supports JPEG, PNG, WebP photos</span>
+                  <span class="portal-dropzone-sub">Supports JPEG, PNG, WebP photos (or drop a Colour / BNW look folder)</span>
                 </div>
               </div>
 
@@ -4665,9 +4808,11 @@
                     const remaining = allFiles.length - limit;
 
                     let html = visible.map((f, fIdx) => {
-                      const versionKeys = f.versionFiles && Object.keys(f.versionFiles).length > 0 
-                        ? Object.keys(f.versionFiles) 
-                        : (f.existingVersions && Object.keys(f.existingVersions).length > 0 ? Object.keys(f.existingVersions) : ["colour"]);
+                      const versionKeys = sortToneKeysCanonically(
+                        f.versionFiles && Object.keys(f.versionFiles).length > 0 
+                          ? Object.keys(f.versionFiles) 
+                          : (f.existingVersions && Object.keys(f.existingVersions).length > 0 ? Object.keys(f.existingVersions) : ["colour"])
+                      );
 
                       let toneBadgeText = "";
                       if (versionKeys.length > 1) {
@@ -4716,7 +4861,11 @@
                         `;
                       }
 
-                      const displayPreview = (f.versionUrls && f.versionUrls["colour"]) || f.previewUrl || "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='160' viewBox='0 0 120 160'%3E%3Crect width='120' height='160' fill='%231a1a1a'/%3E%3C/svg%3E";
+                      const defaultThumbUrl = activeDefaultTone
+                        ? ((f.versionUrls && f.versionUrls[activeDefaultTone])
+                          || (f.existingVersions && f.existingVersions[activeDefaultTone] && !String(f.existingVersions[activeDefaultTone]).startsWith("blobKey:") ? f.existingVersions[activeDefaultTone] : ""))
+                        : "";
+                      const displayPreview = defaultThumbUrl || (f.versionUrls && f.versionUrls["colour"]) || f.previewUrl || "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='160' viewBox='0 0 120 160'%3E%3Crect width='120' height='160' fill='%231a1a1a'/%3E%3C/svg%3E";
 
                       return `
                         <div class="portal-thumb-item ${isCoverFile ? "is-active-cover" : ""}" title="${f.name}">
@@ -4752,7 +4901,8 @@
             </div>
           </div>
         </div>
-      `).join("");
+      `;
+      }).join("");
     }
 
     function bindBuilderEvents() {
@@ -5205,6 +5355,10 @@
             title: `Look ${num} · Editorial`,
             description: "",
             toneMode: "colour",
+            toneKeys: ["colour"],
+            customToneLabels: {},
+            toneLabels: ["Colour"],
+            defaultTone: "colour",
             files: []
           });
           const listEl = container.querySelector("#builder-looks-list");
@@ -5325,6 +5479,29 @@
             if (!builderState.looks[lIdx].customToneLabels) builderState.looks[lIdx].customToneLabels = {};
             builderState.looks[lIdx].customToneLabels[toneKey] = newLab;
             builderState.looks[lIdx].toneLabels = (builderState.looks[lIdx].toneKeys || []).map(k => builderState.looks[lIdx].customToneLabels[k] || builderState.customToneLabels[k] || getToneLabel(k));
+            const lookCardEl = container.querySelector(`.portal-look-card[data-look-idx="${lIdx}"]`);
+            if (lookCardEl) {
+              lookCardEl.querySelectorAll(`.portal-default-tone-name[data-tone-label-for="${CSS.escape(toneKey)}"]`).forEach(el => {
+                el.textContent = newLab;
+              });
+            }
+          }
+        });
+      });
+
+      // Default Starting Tone buttons
+      container.querySelectorAll(".portal-look-default-tone-btn").forEach(btn => {
+        btn.addEventListener("click", () => {
+          const lIdx = parseInt(btn.dataset.lookIdx, 10);
+          const chosenTone = btn.dataset.defaultTone;
+          if (builderState.looks[lIdx] && chosenTone) {
+            builderState.looks[lIdx].defaultTone = chosenTone;
+            builderState.looks[lIdx].userChoseDefaultTone = true;
+            const listEl = container.querySelector("#builder-looks-list");
+            if (listEl) {
+              listEl.innerHTML = renderLooksListHtml();
+              bindLookCardsEvents();
+            }
           }
         });
       });
@@ -5462,9 +5639,23 @@
         dropzone.addEventListener("dragleave", () => {
           dropzone.classList.remove("is-dragover");
         });
-        dropzone.addEventListener("drop", (e) => {
+        dropzone.addEventListener("drop", async (e) => {
           e.preventDefault();
           dropzone.classList.remove("is-dragover");
+          if (e.dataTransfer && e.dataTransfer.items && e.dataTransfer.items.length > 0) {
+            const hasDirectoryEntry = Array.from(e.dataTransfer.items).some(it => {
+              if (!it.webkitGetAsEntry) return false;
+              const entry = it.webkitGetAsEntry();
+              return entry && entry.isDirectory;
+            });
+            if (hasDirectoryEntry) {
+              const droppedFiles = await getFilesFromDataTransfer(e.dataTransfer.items);
+              if (droppedFiles.length > 0) {
+                addFilesToLook(idx, droppedFiles);
+                return;
+              }
+            }
+          }
           if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
             addFilesToLook(idx, e.dataTransfer.files);
           }
@@ -5523,18 +5714,88 @@
     function addFilesToLook(lookIdx, filesList) {
       const look = builderState.looks[lookIdx];
       if (!look) return;
-      const valid = Array.from(filesList).filter(f => f.type.startsWith("image/") || /\.(jpe?g|png|webp|avif|heic|heif|tiff?)$/i.test(f.name));
-      valid.forEach(f => {
-        const previewUrl = URL.createObjectURL(f);
-        look.files.push({
-          file: f,
-          name: f.name,
-          previewUrl: previewUrl,
-          aspect: "2/3",
-          versionFiles: { colour: f },
-          versionUrls: { colour: previewUrl }
-        });
+      const valid = Array.from(filesList).filter(f => {
+        if (f.name.startsWith(".") || f.name.startsWith("._") || f.name === ".DS_Store" || f.name === "Thumbs.db") return false;
+        return f.type.startsWith("image/") || /\.(jpe?g|png|webp|avif|heic|heif|tiff?)$/i.test(f.name);
       });
+      if (valid.length === 0) return;
+
+      const existingItemsByName = new Map();
+      (look.files || []).forEach(it => {
+        if (it && it.name) existingItemsByName.set(it.name, it);
+      });
+
+      const hasNestedFolderPaths = valid.some(f => {
+        const rel = f.customRelativePath || f.webkitRelativePath || "";
+        return rel.includes("/");
+      });
+
+      const toneKeysSet = new Set(Array.isArray(look.toneKeys) ? look.toneKeys : []);
+
+      if (hasNestedFolderPaths) {
+        const parsed = parseFolderFilesIntoLooks(valid);
+        if (parsed && Array.isArray(parsed.looks) && parsed.looks.length > 0) {
+          parsed.looks.forEach(parsedLook => {
+            (parsedLook.files || []).forEach(parsedItem => {
+              const existing = existingItemsByName.get(parsedItem.name);
+              if (existing) {
+                if (!existing.versionFiles) existing.versionFiles = {};
+                if (!existing.versionUrls) existing.versionUrls = {};
+                Object.assign(existing.versionFiles, parsedItem.versionFiles || {});
+                Object.assign(existing.versionUrls, parsedItem.versionUrls || {});
+                if (!existing.previewUrl && parsedItem.previewUrl) existing.previewUrl = parsedItem.previewUrl;
+              } else {
+                look.files.push(parsedItem);
+                existingItemsByName.set(parsedItem.name, parsedItem);
+              }
+            });
+            (parsedLook.toneKeys || []).forEach(tk => toneKeysSet.add(tk));
+          });
+        }
+      } else {
+        valid.forEach(f => {
+          const baseName = cleanBaseFilename(f.name);
+          const suffixDetected = baseName !== f.name ? detectTone(f.name) : null;
+          const tKey = (suffixDetected && suffixDetected.key) ? suffixDetected.key : "colour";
+          const previewUrl = URL.createObjectURL(f);
+          toneKeysSet.add(tKey);
+
+          const existing = existingItemsByName.get(baseName);
+          if (existing) {
+            if (!existing.versionFiles) existing.versionFiles = {};
+            if (!existing.versionUrls) existing.versionUrls = {};
+            existing.versionFiles[tKey] = f;
+            existing.versionUrls[tKey] = previewUrl;
+            if (!existing.previewUrl || tKey === "colour") existing.previewUrl = previewUrl;
+          } else {
+            const newItem = {
+              file: f,
+              name: baseName,
+              previewUrl: previewUrl,
+              aspect: "2/3",
+              versionFiles: { [tKey]: f },
+              versionUrls: { [tKey]: previewUrl }
+            };
+            look.files.push(newItem);
+            existingItemsByName.set(baseName, newItem);
+          }
+        });
+      }
+
+      if (toneKeysSet.size > 0) {
+        look.toneKeys = sortToneKeysCanonically(Array.from(toneKeysSet));
+        look.toneLabels = look.toneKeys.map(k =>
+          (look.customToneLabels && look.customToneLabels[k])
+          || (builderState.customToneLabels && builderState.customToneLabels[k])
+          || getToneLabel(k)
+        );
+        look.defaultTone = resolveInitialLookDefaultTone(
+          look.toneKeys,
+          look.title,
+          look.userChoseDefaultTone ? look.defaultTone : null
+        );
+      }
+
       look.files.sort(naturalSortFilenames);
       const listEl = container.querySelector("#builder-looks-list");
       if (listEl) {
@@ -5711,10 +5972,7 @@
         }
         const lookId = look.id || `look-${lIdx + 1}`;
         const secImages = [];
-
-        let tonesNote = look.toneLabels && look.toneLabels.length > 0
-          ? (look.toneLabels.length > 1 ? `${look.toneLabels.length} Versions: ${look.toneLabels.join(" & ")}` : look.toneLabels[0])
-          : (look.toneMode === "colour-bw" ? "2 Versions: Colour & B&W" : (look.toneMode === "all" ? "3 Versions: Colour, B&W, Faded" : "Single Version"));
+        const lookPreferredTone = resolveInitialLookDefaultTone(look.toneKeys, look.title, look.defaultTone);
 
         for (let fIdx = 0; fIdx < look.files.length; fIdx++) {
           const item = look.files[fIdx];
@@ -5741,7 +5999,8 @@
             baseVersions["colour"] = r2Url || ("blobKey:" + blobKey);
           }
 
-          const firstToneKey = Object.keys(baseVersions)[0];
+          const availBaseKeys = sortToneKeysCanonically(Object.keys(baseVersions).filter(k => !!baseVersions[k]));
+          const firstToneKey = matchAvailableToneKey(availBaseKeys, lookPreferredTone) || availBaseKeys[0] || Object.keys(baseVersions)[0];
           const firstBlobKey = firstToneKey ? String(baseVersions[firstToneKey]).replace("blobKey:", "") : "";
           const primaryUrl = (firstToneKey && baseVersions[firstToneKey] && !String(baseVersions[firstToneKey]).startsWith("blobKey:"))
             ? baseVersions[firstToneKey]
@@ -5760,6 +6019,23 @@
 
         secImages.sort(naturalSortFilenames);
 
+        const secToneKeysSet = new Set();
+        secImages.forEach(img => {
+          getAvailableTonesForImage(img).forEach(tk => secToneKeysSet.add(tk));
+        });
+        if (secToneKeysSet.size === 0 && Array.isArray(look.toneKeys)) {
+          look.toneKeys.forEach(tk => {
+            if (tk) secToneKeysSet.add(tk);
+          });
+        }
+        const secToneKeys = sortToneKeysCanonically(Array.from(secToneKeysSet));
+        if (secToneKeys.length === 0) secToneKeys.push("colour");
+        const secDefaultTone = resolveInitialLookDefaultTone(secToneKeys, look.title, look.defaultTone);
+
+        let tonesNote = look.toneLabels && look.toneLabels.length > 0
+          ? (look.toneLabels.length > 1 ? `${look.toneLabels.length} Versions: ${look.toneLabels.join(" & ")}` : look.toneLabels[0])
+          : (look.toneMode === "colour-bw" ? "2 Versions: Colour & B&W" : (look.toneMode === "all" ? "3 Versions: Colour, B&W, Faded" : "Single Version"));
+
         constructedSections.push({
           id: lookId,
           title: look.title || `Look ${lIdx + 1}`,
@@ -5767,6 +6043,8 @@
           tonesNote: tonesNote,
           customToneLabels: look.customToneLabels || builderState.customToneLabels || {},
           toneMode: look.toneMode,
+          toneKeys: secToneKeys,
+          defaultTone: secDefaultTone,
           images: secImages
         });
       }
@@ -5882,6 +6160,7 @@
       }
 
       await saveCustomShoot(updatedShoot);
+      resetShootToneViewState(updatedShoot.id, true);
       try {
         localStorage.removeItem(`kh_delivery_custom_${shootId}`);
         localStorage.removeItem(`kh_digitals_custom_${shootId}`);
@@ -5933,6 +6212,7 @@
         title: sec.title,
         description: sec.description,
         tonesNote: sec.tonesNote,
+        ...(sec.defaultTone ? { defaultTone: sec.defaultTone } : {}),
         images: (sec.images || []).map(img => {
           const v = {};
           if (img.versions) {
@@ -6009,16 +6289,51 @@
     const submissionStatus = loadSubmissionStatus(shoot.id);
     const isSubmitted = submissionStatus && submissionStatus.submitted && selectedMap.size > 0;
 
-    // Dynamically compute all distinct tone keys present in this shoot
-    const distinctTones = [];
+    // Dynamically compute all distinct tone keys present in this shoot (sorted canonically)
+    const distinctTonesRaw = [];
     (shoot.images || []).forEach(img => {
       const avail = getAvailableTonesForImage(img);
       avail.forEach(t => {
-        if (!distinctTones.includes(t)) distinctTones.push(t);
+        if (!distinctTonesRaw.includes(t)) distinctTonesRaw.push(t);
       });
     });
-    if (distinctTones.length === 0) distinctTones.push("colour");
-    if (!distinctTones.includes(globalTone)) {
+    if (distinctTonesRaw.length === 0) distinctTonesRaw.push("colour");
+    const distinctTones = sortToneKeysCanonically(distinctTonesRaw);
+
+    // Determine whether looks have differing default starting tones
+    const activeSections = (shoot.sections || []).filter(s => s && s.images && s.images.length > 0);
+    const multiToneSecDefaults = new Set();
+    const allSecDefaults = new Set();
+    activeSections.forEach(sec => {
+      const secAvailRaw = [];
+      (sec.images || []).forEach(img => {
+        getAvailableTonesForImage(img).forEach(t => {
+          if (!secAvailRaw.includes(t)) secAvailRaw.push(t);
+        });
+      });
+      const secAvail = sortToneKeysCanonically(secAvailRaw);
+      if (secAvail.length === 0) return;
+      const secDef = matchAvailableToneKey(secAvail, sec.defaultTone)
+        || matchAvailableToneKey(secAvail, "colour")
+        || secAvail[0];
+      allSecDefaults.add(secDef);
+      if (secAvail.length > 1) {
+        multiToneSecDefaults.add(secDef);
+      }
+    });
+    const effectiveSecDefaults = multiToneSecDefaults.size > 0 ? multiToneSecDefaults : allSecDefaults;
+    const hasMixedLookDefaults = distinctTones.length > 1 && effectiveSecDefaults.size > 1;
+
+    if (!hasMixedLookDefaults) {
+      const sharedDefault = Array.from(effectiveSecDefaults)[0]
+        || matchAvailableToneKey(distinctTones, "colour")
+        || distinctTones[0];
+      if (!globalToneOverride) {
+        globalTone = distinctTones.includes(sharedDefault) ? sharedDefault : distinctTones[0];
+      } else if (!distinctTones.includes(globalTone)) {
+        globalTone = distinctTones[0];
+      }
+    } else if (!distinctTones.includes(globalTone)) {
       globalTone = distinctTones[0];
     }
 
@@ -6112,11 +6427,23 @@
             <div class="portal-tone-bar-left">
               <span class="portal-tone-label">Baseline Tone:</span>
               <div class="portal-tone-pill-group" id="global-tone-group">
-                ${distinctTones.map(tKey => `
-                  <button type="button" class="portal-tone-btn ${globalTone === tKey ? "is-active" : ""}" data-tone="${tKey}">
-                    ${getToneLabel(tKey, shoot)}
+                ${hasMixedLookDefaults ? `
+                  <button type="button" class="portal-tone-btn ${!globalToneOverride ? "is-active" : ""}" data-tone="__default__" title="Show each look in its intended starting tone">
+                    Default
                   </button>
-                `).join("")}
+                  ${distinctTones.map(tKey => `
+                    <button type="button" class="portal-tone-btn ${globalToneOverride === tKey ? "is-active" : ""}" data-tone="${tKey}">
+                      ${getToneLabel(tKey, shoot)}
+                    </button>
+                  `).join("")}
+                ` : distinctTones.map(tKey => {
+                  const activeBarTone = globalToneOverride || globalTone;
+                  return `
+                    <button type="button" class="portal-tone-btn ${activeBarTone === tKey ? "is-active" : ""}" data-tone="${tKey}">
+                      ${getToneLabel(tKey, shoot)}
+                    </button>
+                  `;
+                }).join("")}
               </div>
             </div>
             <div class="portal-tone-bar-right">
@@ -7161,12 +7488,20 @@
 
     // Set Global Baseline Tone
     function setGlobalTone(tone) {
-      globalTone = tone;
+      if (tone === "__default__") {
+        globalToneOverride = null;
+      } else {
+        globalTone = tone;
+        globalToneOverride = tone;
+      }
       container.querySelectorAll("#global-tone-group .portal-tone-btn").forEach(btn => {
-        btn.classList.toggle("is-active", btn.dataset.tone === tone);
+        const isAct = tone === "__default__"
+          ? btn.dataset.tone === "__default__"
+          : btn.dataset.tone === tone;
+        btn.classList.toggle("is-active", isAct);
       });
 
-      // Clear per-item overrides so all items inherit the global baseline
+      // Clear per-item overrides so all items inherit the selected baseline (or per-look defaults)
       itemTones = {};
       renderGalleryContent();
     }
@@ -8972,8 +9307,20 @@
     }
 
     const lookToneFilters = {};
-    (catalog.looks || []).forEach(look => {
-      lookToneFilters[look.id] = (look.tones && look.tones[0] && look.tones[0].key) || "colour";
+    (catalog.looks || []).forEach((look, lIdx) => {
+      const lookToneKeys = (look.tones || []).map(t => t.key);
+      let initialTone = (look.tones && look.tones[0] && look.tones[0].key) || "colour";
+      if (!isDigitalsMode && shoot && Array.isArray(shoot.sections) && shoot.sections.length > 0) {
+        const lookTitleLower = String(look.title || "").trim().toLowerCase();
+        const matchedSec = shoot.sections.find(s =>
+          s && ((s.id && s.id === look.id) || (lookTitleLower && String(s.title || "").trim().toLowerCase() === lookTitleLower))
+        ) || (shoot.sections.length === catalog.looks.length ? shoot.sections[lIdx] : null);
+        if (matchedSec && matchedSec.defaultTone) {
+          const matchedKey = matchAvailableToneKey(lookToneKeys, matchedSec.defaultTone);
+          if (matchedKey) initialTone = matchedKey;
+        }
+      }
+      lookToneFilters[look.id] = initialTone;
     });
     const cardToneOverrides = {};
 
