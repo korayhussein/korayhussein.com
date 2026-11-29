@@ -12,6 +12,7 @@
   "use strict";
 
   let activeShootId = null;
+  let cachedShootRef = null;
   let portalViewMode = "client"; // "client" | "agency"
   let globalTone = "colour"; // "colour" | "bw" | "faded-bw"
   let globalToneOverride = null; // null = respect per-look defaultTone; string = visitor explicitly chose a baseline tone
@@ -36,6 +37,74 @@
   let showSelectedOnly = false;
   let isReviewModalOpen = false;
   let noteModalFilename = null;
+
+  const PROOF_PLACEHOLDER_SRC = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='3' height='4' viewBox='0 0 3 4'%3E%3Crect width='3' height='4' fill='%23161616'/%3E%3C/svg%3E";
+  let proofsHydrateObserver = null;
+  let proofsEvictObserver = null;
+
+  function disconnectProofsImageWindowing() {
+    if (proofsHydrateObserver) {
+      proofsHydrateObserver.disconnect();
+      proofsHydrateObserver = null;
+    }
+    if (proofsEvictObserver) {
+      proofsEvictObserver.disconnect();
+      proofsEvictObserver = null;
+    }
+  }
+
+  function attachProofsImageWindowing(container) {
+    disconnectProofsImageWindowing();
+    if (!container) return;
+    const imgs = container.querySelectorAll("img.portal-proof-img[data-target-src]");
+    if (!imgs || imgs.length === 0) return;
+
+    // Fallback for environments without IntersectionObserver (e.g. Node VM tests)
+    if (typeof IntersectionObserver !== "function") {
+      imgs.forEach(imgEl => {
+        const target = imgEl.dataset.targetSrc;
+        if (target && imgEl.getAttribute("src") !== target) {
+          imgEl.src = target;
+        }
+        imgEl.dataset.hydrated = "1";
+      });
+      return;
+    }
+
+    // Load images within 1400px ahead/behind viewport
+    proofsHydrateObserver = new IntersectionObserver((entries) => {
+      entries.forEach(entry => {
+        if (!entry.isIntersecting) return;
+        const imgEl = entry.target;
+        const target = imgEl.dataset.targetSrc;
+        if (target && imgEl.dataset.hydrated !== "1") {
+          imgEl.dataset.hydrated = "1";
+          if (imgEl.getAttribute("src") !== target) {
+            imgEl.src = target;
+          }
+        }
+      });
+    }, { root: null, rootMargin: "1400px 0px 1400px 0px", threshold: 0 });
+
+    // Release decoded RGBA bitmaps once >2800px outside viewport
+    proofsEvictObserver = new IntersectionObserver((entries) => {
+      entries.forEach(entry => {
+        if (entry.isIntersecting) return;
+        const imgEl = entry.target;
+        if (imgEl.dataset.hydrated === "1") {
+          imgEl.dataset.hydrated = "0";
+          if (imgEl.getAttribute("src") !== PROOF_PLACEHOLDER_SRC) {
+            imgEl.src = PROOF_PLACEHOLDER_SRC;
+          }
+        }
+      });
+    }, { root: null, rootMargin: "2800px 0px 2800px 0px", threshold: 0 });
+
+    imgs.forEach(imgEl => {
+      proofsHydrateObserver.observe(imgEl);
+      proofsEvictObserver.observe(imgEl);
+    });
+  }
 
   function isAgencyView() {
     return portalViewMode === "agency";
@@ -159,12 +228,29 @@
     "sepia": { label: "Sepia", short: "SEPIA" }
   };
 
+  function getFastContextShoot(contextShoot) {
+    if (contextShoot === false) return null;
+    if (contextShoot && typeof contextShoot === "object") return contextShoot;
+    if (activeShootId && cachedShootRef && cachedShootRef.id && cachedShootRef.id.toLowerCase() === activeShootId.toLowerCase()) {
+      return cachedShootRef;
+    }
+    return null;
+  }
+
+  function findShootImage(shoot, filename) {
+    if (!shoot || !filename) return null;
+    if (shoot.__imageByFilename instanceof Map) {
+      return shoot.__imageByFilename.get(filename) || null;
+    }
+    return Array.isArray(shoot.images) ? (shoot.images.find(i => i.filename === filename) || null) : null;
+  }
+
   function getToneLabel(toneKey, contextShoot) {
     if (!toneKey) return "Standard";
     const k = toneKey.toLowerCase().trim();
 
-    // Check shoot or section customToneLabels first!
-    const shoot = contextShoot || (activeShootId ? getShootById(activeShootId) : null);
+    // Check shoot or section customToneLabels first (without re-querying localStorage/IDB)!
+    const shoot = getFastContextShoot(contextShoot);
     if (shoot) {
       if (shoot.customToneLabels && shoot.customToneLabels[k]) {
         return shoot.customToneLabels[k];
@@ -189,7 +275,7 @@
     if (!toneKey) return "STD";
     const k = toneKey.toLowerCase().trim();
 
-    const shoot = contextShoot || (activeShootId ? getShootById(activeShootId) : null);
+    const shoot = getFastContextShoot(contextShoot);
     if (shoot && shoot.customToneLabels && shoot.customToneLabels[k]) {
       const custom = shoot.customToneLabels[k].replace(/[^a-zA-Z0-9]/g, "").toUpperCase();
       return custom.length <= 6 ? custom : custom.substring(0, 5);
@@ -1252,7 +1338,8 @@
 
     // 1. Proof cards in shoot gallery
     document.querySelectorAll(`img.portal-proof-img[data-blob-key="${blobKey}"]`).forEach(img => {
-      if (!img.src || img.src.includes("blobKey:") || img.src !== blobUrl) {
+      img.dataset.targetSrc = blobUrl;
+      if (img.dataset.hydrated !== "0" && (!img.src || img.src.includes("blobKey:") || img.src !== blobUrl)) {
         img.src = blobUrl;
       }
     });
@@ -1668,6 +1755,7 @@
         list.unshift(shoot);
       }
       localStorage.setItem(CUSTOM_SHOOTS_KEY, JSON.stringify(list));
+      cachedShootRef = null;
       await syncCustomShootToCloud(shoot);
       return true;
     } catch (e) {
@@ -1749,6 +1837,7 @@
       let list = loadCustomShoots();
       list = list.filter(s => s.id !== shootId);
       localStorage.setItem(CUSTOM_SHOOTS_KEY, JSON.stringify(list));
+      cachedShootRef = null;
 
       const deletedSet = getDeletedShootIds();
       deletedSet.add(shootId);
@@ -1953,6 +2042,7 @@
       // The cloud is the single source of truth across all devices
       localStorage.setItem(CUSTOM_SHOOTS_KEY, JSON.stringify(cloudList));
       localStorage.setItem(ARCHIVED_SHOOTS_KEY, JSON.stringify(Array.from(archivedSet)));
+      cachedShootRef = null;
       if (typeof onUpdated === "function") {
         onUpdated();
       }
@@ -2008,6 +2098,14 @@
 
   function prepareShootData(shoot) {
     if (!shoot) return null;
+    if (shoot.__prepared) {
+      if (!(shoot.__imageByFilename instanceof Map)) {
+        const imgMap = new Map();
+        (shoot.images || []).forEach(im => { if (im && im.filename) imgMap.set(im.filename, im); });
+        Object.defineProperty(shoot, "__imageByFilename", { value: imgMap, configurable: true, writable: true });
+      }
+      return shoot;
+    }
 
     if (shoot.sections && Array.isArray(shoot.sections) && shoot.sections.length > 0) {
       const flat = [];
@@ -2062,6 +2160,10 @@
     if (shoot.images && Array.isArray(shoot.images)) {
       shoot.images.sort(naturalSortFilenames);
     }
+    const imgMap = new Map();
+    (shoot.images || []).forEach(im => { if (im && im.filename) imgMap.set(im.filename, im); });
+    Object.defineProperty(shoot, "__imageByFilename", { value: imgMap, configurable: true, writable: true });
+    Object.defineProperty(shoot, "__prepared", { value: true, configurable: true, writable: true });
     return shoot;
   }
 
@@ -2071,7 +2173,9 @@
     const target = id.toLowerCase();
     const shoot = shoots.find(s => (s.id && s.id.toLowerCase() === target) || (s.code && s.code.toLowerCase() === target));
     if (shoot) preloadShootBlobUrls(shoot);
-    return prepareShootData(shoot);
+    const prepared = prepareShootData(shoot);
+    if (prepared) cachedShootRef = prepared;
+    return prepared;
   }
 
   function getCanonicalToneSortOrder(toneKey) {
@@ -2243,11 +2347,8 @@
 
   // Get currently viewed tone for an image (respecting available tones & per-look defaultTone)
   function getImageActiveTone(filename, shoot) {
-    let imgObj = null;
-    const resolvedShoot = shoot || (activeShootId ? getShootById(activeShootId) : null);
-    if (resolvedShoot && resolvedShoot.images) {
-      imgObj = resolvedShoot.images.find(i => i.filename === filename);
-    }
+    const resolvedShoot = shoot || getFastContextShoot(null) || (activeShootId ? getShootById(activeShootId) : null);
+    const imgObj = findShootImage(resolvedShoot, filename);
     const available = getAvailableTonesForImage(imgObj);
 
     const custom = itemTones[filename];
@@ -2268,6 +2369,161 @@
       return globalMatch;
     }
     return available[0] || "colour";
+  }
+
+  function refreshProofCardSelectionState(card, shootObj) {
+    if (!card || !shootObj) return;
+    const filename = card.dataset.filename;
+    if (!filename) return;
+    const isAgency = isAgencyView();
+    const isTfp = !!(shootObj && shootObj.isTfp);
+    const tfpFavLimit = isTfp ? getTfpFavLimit(shootObj) : DEFAULT_TFP_FAV_LIMIT;
+    const currentTone = getImageActiveTone(filename, shootObj);
+    const isClientToneSel = isToneSelected(filename, currentTone);
+    const clientTones = getSelectedTonesForFile(filename);
+    const hasAnyClient = clientTones.length > 0;
+    const isAgToneSel = isAgencyToneSelected(filename, currentTone);
+    const agTones = getAgencySelectedTonesForFile(filename);
+    const hasAnyAgency = agTones.length > 0;
+    const hasAny = isAgency ? hasAnyAgency : hasAnyClient;
+    const isRej = isAgency ? false : isImageRejected(filename);
+    const activeNote = isAgency ? getAgencyImageNote(filename) : getImageNote(filename);
+
+    card.classList.toggle("is-selected", hasAny);
+    card.classList.toggle("is-agency-selected", hasAnyAgency);
+    card.classList.toggle("is-client-pick", hasAnyClient);
+    card.classList.toggle("is-rejected", isRej);
+
+    const currentTier = (isTfp && !isAgency) ? getSelectionTier(filename, currentTone) : null;
+    const fileTiers = (isTfp && !isAgency) ? getFileSelectionTiers(filename) : { hasFavourite: false, hasLike: false, any: false };
+    card.classList.toggle("is-tfp-fav", !!(isTfp && !isAgency && fileTiers.hasFavourite));
+    card.classList.toggle("is-tfp-like", !!(isTfp && !isAgency && fileTiers.hasLike));
+
+    const heart = card.querySelector(".portal-select-heart");
+    if (heart) {
+      const isHeartActive = (isTfp && !isAgency) ? (currentTier === "favourite") : isClientToneSel;
+      const favBlocked = !!(isTfp && !isAgency && !isHeartActive && getTfpCounts(selectedMap).favourites >= tfpFavLimit);
+      heart.dataset.tone = currentTone;
+      heart.classList.toggle("is-active", isHeartActive);
+      heart.classList.toggle("is-limit-reached", favBlocked);
+      const path = heart.querySelector("path");
+      if (path) path.setAttribute("fill", isHeartActive ? "currentColor" : "none");
+    }
+
+    const likeBtn = card.querySelector(".portal-select-like");
+    if (likeBtn) {
+      const isLikeActive = !!(isTfp && !isAgency && currentTier === "like");
+      likeBtn.dataset.tone = currentTone;
+      likeBtn.classList.toggle("is-active", isLikeActive);
+      likeBtn.title = isLikeActive ? "Remove from other likes (\u2713)" : "Select as other image you like (\u2713)";
+      likeBtn.setAttribute("aria-label", isLikeActive ? "Remove from other likes" : "Add to other likes");
+    }
+
+    const starBtn = card.querySelector(".portal-agency-star-btn");
+    if (starBtn) {
+      starBtn.dataset.tone = currentTone;
+      starBtn.classList.toggle("is-active", isAgToneSel);
+      const poly = starBtn.querySelector("polygon");
+      if (poly) poly.setAttribute("fill", isAgToneSel ? "currentColor" : "none");
+      starBtn.title = isAgToneSel ? "Remove from Agency Picks" : "Star as Agency Pick";
+    }
+
+    const rejBtn = card.querySelector(".portal-reject-btn");
+    if (rejBtn) {
+      rejBtn.classList.toggle("is-active", isRej);
+      rejBtn.title = isRej ? "Rejected (click to restore photo)" : "Reject photo";
+      rejBtn.setAttribute("aria-label", isRej ? "Restore photo" : "Reject photo");
+    }
+
+    const imgWrap = card.querySelector(".portal-proof-img-wrap");
+    if (imgWrap) {
+      let banner = imgWrap.querySelector(".portal-card-rejected-banner");
+      if (isRej) {
+        if (!banner) {
+          banner = document.createElement("span");
+          banner.className = "portal-card-rejected-banner";
+          banner.innerHTML = "&times; Rejected";
+          imgWrap.insertBefore(banner, imgWrap.firstElementChild.nextSibling);
+        }
+      } else if (banner) {
+        banner.remove();
+      }
+
+      let roleWrap = imgWrap.querySelector(".portal-card-role-badges");
+      const showClientBadge = isAgency && hasAnyClient;
+      const showTfpFavBadge = !isAgency && isTfp && fileTiers.hasFavourite;
+      const showTfpLikeBadge = !isAgency && isTfp && !fileTiers.hasFavourite && fileTiers.hasLike;
+      const showAgencyBadge = hasAnyAgency;
+      if (showClientBadge || showTfpFavBadge || showTfpLikeBadge || showAgencyBadge) {
+        if (!roleWrap) {
+          roleWrap = document.createElement("div");
+          roleWrap.className = "portal-card-role-badges";
+          imgWrap.appendChild(roleWrap);
+        }
+        roleWrap.innerHTML =
+          (showClientBadge ? `<span class="portal-card-client-badge" title="Selected by client">&#9829; Client Pick</span>` : "") +
+          (showTfpFavBadge ? `<span class="portal-card-tfp-fav-badge" title="Top ${tfpFavLimit} Favourite to definitely edit">&#9829; Top ${tfpFavLimit}</span>` : "") +
+          (showTfpLikeBadge ? `<span class="portal-card-tfp-like-badge" title="Other image you like">&#10003; Liked</span>` : "") +
+          (showAgencyBadge ? `<span class="portal-card-agency-badge" title="Starred in Agency View">&#9733; Agency Pick</span>` : "");
+      } else if (roleWrap) {
+        roleWrap.remove();
+      }
+    }
+
+    const slideBtn = card.querySelector(".portal-note-slide-btn");
+    if (slideBtn) {
+      slideBtn.classList.toggle("is-visible", hasAny || !!activeNote);
+      slideBtn.classList.toggle("has-note", !!activeNote);
+      const label = slideBtn.querySelector(".note-slide-label");
+      if (label) label.textContent = activeNote ? "Note added" : (isAgency ? "Agency note" : "Leave note");
+    }
+
+    card.querySelectorAll(".card-tone-btn").forEach(btn => {
+      const t = btn.dataset.tone;
+      const isTSelected = isAgency ? isAgencyToneSelected(filename, t) : isToneSelected(filename, t);
+      btn.classList.toggle("is-selected-version", isTSelected);
+      btn.innerHTML = `${getToneShort(t, shootObj)}${isTSelected ? " &#10003;" : ""}`;
+    });
+  }
+
+  function syncRenderedProofCardsInPlace(container, shootObj) {
+    const sectionsWrap = container ? container.querySelector("#portal-sections-container") : null;
+    if (!sectionsWrap) return;
+
+    if (filterMode !== "all" || hideRejected) {
+      const rendered = renderAllSectionsHtml(shootObj);
+      if (rendered.hasContent) {
+        sectionsWrap.innerHTML = rendered.html;
+        attachProofsImageWindowing(container);
+      }
+      return;
+    }
+
+    const dirtyFilenames = new Set();
+    selectedMap.forEach((_, k) => {
+      const fn = String(k).split("::")[0];
+      if (fn) dirtyFilenames.add(fn);
+    });
+    agencySelectedMap.forEach((_, k) => {
+      const fn = String(k).split("::")[0];
+      if (fn) dirtyFilenames.add(fn);
+    });
+    rejectedSet.forEach(fn => { if (fn) dirtyFilenames.add(fn); });
+    Object.keys(itemNotes || {}).forEach(fn => { if (itemNotes[fn]) dirtyFilenames.add(fn); });
+    Object.keys(agencyItemNotes || {}).forEach(fn => { if (agencyItemNotes[fn]) dirtyFilenames.add(fn); });
+
+    sectionsWrap.querySelectorAll(".portal-proof-card").forEach(card => {
+      const fn = card.dataset.filename;
+      const hasRenderedState = card.classList.contains("is-selected")
+        || card.classList.contains("is-agency-selected")
+        || card.classList.contains("is-client-pick")
+        || card.classList.contains("is-rejected")
+        || card.classList.contains("is-tfp-fav")
+        || card.classList.contains("is-tfp-like");
+      if (hasRenderedState || (fn && dirtyFilenames.has(fn))) {
+        refreshProofCardSelectionState(card, shootObj);
+      }
+    });
   }
 
   function syncShootStateInBackground(container, shootObj, activeSubRoute) {
@@ -2310,11 +2566,7 @@
           const agCtrlBtn = container.querySelector("#agency-controls-save-btn");
           if (agCtrlBtn) agCtrlBtn.innerHTML = `Save Agency Picks (${agCount}) &rarr;`;
 
-          const sectionsWrap = container.querySelector("#portal-sections-container");
-          if (sectionsWrap) {
-            const rendered = renderAllSectionsHtml(shootObj);
-            if (rendered.hasContent) sectionsWrap.innerHTML = rendered.html;
-          }
+          syncRenderedProofCardsInPlace(container, shootObj);
         }
         return;
       }
@@ -2381,11 +2633,7 @@
             renderShootReviewPage(container, shootObj);
           }
         } else {
-          const sectionsWrap = container.querySelector("#portal-sections-container");
-          if (sectionsWrap) {
-            const rendered = renderAllSectionsHtml(shootObj);
-            if (rendered.hasContent) sectionsWrap.innerHTML = rendered.html;
-          }
+          syncRenderedProofCardsInPlace(container, shootObj);
         }
         setCloudSyncIndicator("is-synced", "Synced with cloud \u2713");
       }
@@ -2463,6 +2711,7 @@
 
   // Main Entry Point
   window.renderClientPortalEdition = async function(container, paramShootId, subRoute) {
+    disconnectProofsImageWindowing();
     // Check if there is an import payload in location.hash or location.search (Option 2 Link Sync)
     let searchStr = "";
     if (typeof window !== "undefined") {
@@ -4678,9 +4927,10 @@
       return builderState.looks.map((look, idx) => {
         const keys = sortToneKeysCanonically((look.toneKeys && look.toneKeys.length > 0) ? look.toneKeys : ["colour"]);
         const activeDefaultTone = resolveInitialLookDefaultTone(keys, look.title, look.defaultTone);
+        const toneCtx = existingShoot || false;
         const getCurToneLabel = (k) => (look.customToneLabels && look.customToneLabels[k])
           || (builderState.customToneLabels && builderState.customToneLabels[k])
-          || getToneLabel(k, existingShoot);
+          || getToneLabel(k, toneCtx);
 
         return `
         <div class="portal-look-card" data-look-idx="${idx}">
@@ -4714,7 +4964,7 @@
                 <div class="portal-detected-versions-wrap">
                   ${keys.map(k => {
                     const curLabel = getCurToneLabel(k);
-                    const shortTag = getToneShort(k, existingShoot);
+                    const shortTag = getToneShort(k, toneCtx);
                     return `
                       <div class="portal-version-rename-tag" title="Click to rename version for client proofing">
                         <span class="portal-version-dot"></span>
@@ -4725,7 +4975,7 @@
                           data-look-idx="${idx}" 
                           data-tone-key="${k}" 
                           value="${curLabel}" 
-                          placeholder="${getToneLabel(k)}" 
+                          placeholder="${getToneLabel(k, toneCtx)}" 
                           title="Click to rename this version"
                           aria-label="Rename ${shortTag} version"
                         />
@@ -4816,9 +5066,9 @@
 
                       let toneBadgeText = "";
                       if (versionKeys.length > 1) {
-                        toneBadgeText = versionKeys.map(k => getToneShort(k)).join(" + ");
+                        toneBadgeText = versionKeys.map(k => getToneShort(k, toneCtx)).join(" + ");
                       } else if (versionKeys.length === 1 && versionKeys[0] !== "standard" && versionKeys[0] !== "colour") {
-                        toneBadgeText = getToneShort(versionKeys[0]);
+                        toneBadgeText = getToneShort(versionKeys[0], toneCtx);
                       }
 
                       const isCoverFile = (builderState.coverFilename && builderState.coverFilename === f.name) ||
@@ -4838,9 +5088,9 @@
                                   data-look-idx="${idx}" 
                                   data-file-idx="${fIdx}" 
                                   data-tone="${tKey}" 
-                                  title="Set ${getToneLabel(tKey)} version as Cover Photo"
+                                  title="Set ${getToneLabel(tKey, toneCtx)} version as Cover Photo"
                                 >
-                                  ${isThisTone ? "★" : "☆"} ${getToneShort(tKey)}
+                                  ${isThisTone ? "★" : "☆"} ${getToneShort(tKey, toneCtx)}
                                 </button>
                               `;
                             }).join("")}
@@ -4861,11 +5111,7 @@
                         `;
                       }
 
-                      const defaultThumbUrl = activeDefaultTone
-                        ? ((f.versionUrls && f.versionUrls[activeDefaultTone])
-                          || (f.existingVersions && f.existingVersions[activeDefaultTone] && !String(f.existingVersions[activeDefaultTone]).startsWith("blobKey:") ? f.existingVersions[activeDefaultTone] : ""))
-                        : "";
-                      const displayPreview = defaultThumbUrl || (f.versionUrls && f.versionUrls["colour"]) || f.previewUrl || "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='160' viewBox='0 0 120 160'%3E%3Crect width='120' height='160' fill='%231a1a1a'/%3E%3C/svg%3E";
+                      const displayPreview = (f.versionUrls && f.versionUrls["colour"]) || f.previewUrl || "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='160' viewBox='0 0 120 160'%3E%3Crect width='120' height='160' fill='%231a1a1a'/%3E%3C/svg%3E";
 
                       return `
                         <div class="portal-thumb-item ${isCoverFile ? "is-active-cover" : ""}" title="${f.name}">
@@ -4876,6 +5122,7 @@
                             data-filename="${f.name}"
                             data-blob-key="${f.existingBlobKey || ""}"
                             loading="lazy"
+                            decoding="async"
                           >
                           <button type="button" class="portal-thumb-del" data-look-idx="${idx}" data-file-idx="${fIdx}" aria-label="Remove photo">&times;</button>
                           ${coverBtnHtml}
@@ -5489,7 +5736,7 @@
         });
       });
 
-      // Default Starting Tone buttons
+      // Default Starting Tone buttons (in-place pill update so 300+ thumbs never re-render)
       container.querySelectorAll(".portal-look-default-tone-btn").forEach(btn => {
         btn.addEventListener("click", () => {
           const lIdx = parseInt(btn.dataset.lookIdx, 10);
@@ -5497,10 +5744,24 @@
           if (builderState.looks[lIdx] && chosenTone) {
             builderState.looks[lIdx].defaultTone = chosenTone;
             builderState.looks[lIdx].userChoseDefaultTone = true;
-            const listEl = container.querySelector("#builder-looks-list");
-            if (listEl) {
-              listEl.innerHTML = renderLooksListHtml();
-              bindLookCardsEvents();
+            const lookCardEl = btn.closest(".portal-look-card") || container.querySelector(`.portal-look-card[data-look-idx="${lIdx}"]`);
+            if (lookCardEl) {
+              lookCardEl.querySelectorAll(".portal-look-default-tone-btn").forEach(pillBtn => {
+                const isAct = pillBtn.dataset.defaultTone === chosenTone;
+                pillBtn.classList.toggle("is-active", isAct);
+                pillBtn.setAttribute("aria-pressed", isAct ? "true" : "false");
+                const starEl = pillBtn.querySelector(".portal-default-tone-star");
+                if (starEl) starEl.textContent = isAct ? "\u2605" : "\u2606";
+                let tagEl = pillBtn.querySelector(".portal-default-tone-tag");
+                if (isAct && !tagEl) {
+                  tagEl = document.createElement("span");
+                  tagEl.className = "portal-default-tone-tag";
+                  tagEl.textContent = "Starts Here";
+                  pillBtn.appendChild(tagEl);
+                } else if (!isAct && tagEl) {
+                  tagEl.remove();
+                }
+              });
             }
           }
         });
@@ -6590,6 +6851,7 @@
     `;
 
     bindGalleryEvents(container, shoot);
+    attachProofsImageWindowing(container);
     if (typeof window !== "undefined" && typeof window.scrollTo === "function") {
       window.scrollTo({ left: 0, top: window.scrollY || 0, behavior: "auto" });
     }
@@ -6605,6 +6867,7 @@
 
     const hasMultipleSections = sections.length > 1;
     let anyContent = false;
+    let globalCardIdx = 0;
 
     const html = sections.map((sec, secIdx) => {
       const secImages = (sec.images || []);
@@ -6674,7 +6937,7 @@
           ` : ""}
 
           <div class="portal-proofs-grid">
-            ${filtered.map(img => renderSingleProofCardHtml(img, shoot)).join("")}
+            ${filtered.map(img => renderSingleProofCardHtml(img, shoot, globalCardIdx++)).join("")}
           </div>
         </section>
       `;
@@ -6690,7 +6953,7 @@
     return renderAllSectionsHtml(shoot).html;
   }
 
-  function renderSingleProofCardHtml(img, shoot) {
+  function renderSingleProofCardHtml(img, shoot, cardIdx = 0) {
     const isAgency = isAgencyView();
     const isTfp = !!(shoot && shoot.isTfp);
     const activeTone = getImageActiveTone(img.filename, shoot);
@@ -6702,6 +6965,9 @@
     const hasAnySelected = isAgency ? hasAnyAgencySelected : hasAnyClientSelected;
     const isRejected = isAgency ? false : isImageRejected(img.filename);
     const imgSrc = resolveImageSrc(img, activeTone);
+    const targetSrc = imgSrc || PROOF_PLACEHOLDER_SRC;
+    const hydrateNow = cardIdx < 12 || typeof IntersectionObserver !== "function";
+    const initialSrc = hydrateNow ? targetSrc : PROOF_PLACEHOLDER_SRC;
     const clientNoteText = getImageNote(img.filename);
     const agencyNoteText = getAgencyImageNote(img.filename);
     const noteText = isAgency ? agencyNoteText : clientNoteText;
@@ -6722,13 +6988,14 @@
       <div class="portal-proof-card ${hasAnySelected ? "is-selected" : ""} ${cardTfpClass} ${hasAnyAgencySelected ? "is-agency-selected" : ""} ${hasAnyClientSelected ? "is-client-pick" : ""} ${isRejected ? "is-rejected" : ""}" data-filename="${img.filename}">
         <div class="portal-proof-img-wrap">
           <img 
-            src="${imgSrc || "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='400' viewBox='0 0 300 400'%3E%3Crect width='300' height='400' fill='%23161616'/%3E%3C/svg%3E"}" 
+            src="${initialSrc}" 
+            data-target-src="${escapeHtml(targetSrc)}"
+            data-hydrated="${hydrateNow ? "1" : "0"}"
             alt="${img.filename}" 
             class="portal-proof-img" 
             id="proof-img-${img.filename.replace(/[^a-zA-Z0-9]/g, '_')}"
             data-filename="${img.filename}"
             data-blob-key="${blobKey}"
-            loading="lazy"
             decoding="async"
           >
           
@@ -6950,6 +7217,7 @@
       const result = renderAllSectionsHtml(shoot);
       if (sectionsContainer) {
         sectionsContainer.innerHTML = result.html;
+        attachProofsImageWindowing(container);
       }
       if (!result.hasContent) {
         if (emptyState) {
@@ -7330,117 +7598,13 @@
     // Update card appearance after selection, agency star, reject, or tone change
     function updateProofCard(filename) {
       const card = container.querySelector(`.portal-proof-card[data-filename="${filename}"]`);
-      if (card) {
-        const currentTone = getImageActiveTone(filename, shoot);
-        const isClientToneSel = isToneSelected(filename, currentTone);
-        const clientTones = getSelectedTonesForFile(filename);
-        const hasAnyClient = clientTones.length > 0;
-        const isAgToneSel = isAgencyToneSelected(filename, currentTone);
-        const agTones = getAgencySelectedTonesForFile(filename);
-        const hasAnyAgency = agTones.length > 0;
-        const isCurrentToneSel = isAgency ? isAgToneSel : isClientToneSel;
-        const hasAny = isAgency ? hasAnyAgency : hasAnyClient;
-        const isRej = isAgency ? false : isImageRejected(filename);
-        const activeNote = isAgency ? getAgencyImageNote(filename) : getImageNote(filename);
-
-        card.classList.toggle("is-selected", hasAny);
-        card.classList.toggle("is-agency-selected", hasAnyAgency);
-        card.classList.toggle("is-client-pick", hasAnyClient);
-        card.classList.toggle("is-rejected", isRej);
-
-        const currentTier = (isTfp && !isAgency) ? getSelectionTier(filename, currentTone) : null;
-        const fileTiers = (isTfp && !isAgency) ? getFileSelectionTiers(filename) : { hasFavourite: false, hasLike: false, any: false };
-        card.classList.toggle("is-tfp-fav", !!(isTfp && !isAgency && fileTiers.hasFavourite));
-        card.classList.toggle("is-tfp-like", !!(isTfp && !isAgency && fileTiers.hasLike));
-
-        const heart = card.querySelector(".portal-select-heart");
-        if (heart) {
-          const isHeartActive = (isTfp && !isAgency) ? (currentTier === "favourite") : isClientToneSel;
-          const favBlocked = !!(isTfp && !isAgency && !isHeartActive && getTfpCounts(selectedMap).favourites >= tfpFavLimit);
-          heart.classList.toggle("is-active", isHeartActive);
-          heart.classList.toggle("is-limit-reached", favBlocked);
-          const path = heart.querySelector("path");
-          if (path) path.setAttribute("fill", isHeartActive ? "currentColor" : "none");
-        }
-
-        const likeBtn = card.querySelector(".portal-select-like");
-        if (likeBtn) {
-          const isLikeActive = !!(isTfp && !isAgency && currentTier === "like");
-          likeBtn.classList.toggle("is-active", isLikeActive);
-          likeBtn.title = isLikeActive ? "Remove from other likes (\u2713)" : "Select as other image you like (\u2713)";
-          likeBtn.setAttribute("aria-label", isLikeActive ? "Remove from other likes" : "Add to other likes");
-        }
-
-        const starBtn = card.querySelector(".portal-agency-star-btn");
-        if (starBtn) {
-          starBtn.classList.toggle("is-active", isAgToneSel);
-          const poly = starBtn.querySelector("polygon");
-          if (poly) poly.setAttribute("fill", isAgToneSel ? "currentColor" : "none");
-          starBtn.title = isAgToneSel ? "Remove from Agency Picks" : "Star as Agency Pick";
-        }
-
-        const rejBtn = card.querySelector(".portal-reject-btn");
-        if (rejBtn) {
-          rejBtn.classList.toggle("is-active", isRej);
-          rejBtn.title = isRej ? "Rejected (click to restore photo)" : "Reject photo";
-          rejBtn.setAttribute("aria-label", isRej ? "Restore photo" : "Reject photo");
-        }
-
-        const imgWrap = card.querySelector(".portal-proof-img-wrap");
-        if (imgWrap) {
-          let banner = imgWrap.querySelector(".portal-card-rejected-banner");
-          if (isRej) {
-            if (!banner) {
-              banner = document.createElement("span");
-              banner.className = "portal-card-rejected-banner";
-              banner.innerHTML = "&times; Rejected";
-              imgWrap.insertBefore(banner, imgWrap.firstElementChild.nextSibling);
-            }
-          } else if (banner) {
-            banner.remove();
-          }
-
-          let roleWrap = imgWrap.querySelector(".portal-card-role-badges");
-          const showClientBadge = isAgency && hasAnyClient;
-          const showTfpFavBadge = !isAgency && isTfp && fileTiers.hasFavourite;
-          const showTfpLikeBadge = !isAgency && isTfp && !fileTiers.hasFavourite && fileTiers.hasLike;
-          const showAgencyBadge = hasAnyAgency;
-          if (showClientBadge || showTfpFavBadge || showTfpLikeBadge || showAgencyBadge) {
-            if (!roleWrap) {
-              roleWrap = document.createElement("div");
-              roleWrap.className = "portal-card-role-badges";
-              imgWrap.appendChild(roleWrap);
-            }
-            roleWrap.innerHTML =
-              (showClientBadge ? `<span class="portal-card-client-badge" title="Selected by client">&#9829; Client Pick</span>` : "") +
-              (showTfpFavBadge ? `<span class="portal-card-tfp-fav-badge" title="Top ${tfpFavLimit} Favourite to definitely edit">&#9829; Top ${tfpFavLimit}</span>` : "") +
-              (showTfpLikeBadge ? `<span class="portal-card-tfp-like-badge" title="Other image you like">&#10003; Liked</span>` : "") +
-              (showAgencyBadge ? `<span class="portal-card-agency-badge" title="Starred in Agency View">&#9733; Agency Pick</span>` : "");
-          } else if (roleWrap) {
-            roleWrap.remove();
-          }
-        }
-
-        // Toggle slide-out note button smoothly!
-        const slideBtn = card.querySelector(".portal-note-slide-btn");
-        if (slideBtn) {
-          slideBtn.classList.toggle("is-visible", hasAny || !!activeNote);
-        }
-
-        // Update tone buttons checkmarks
-        card.querySelectorAll(".card-tone-btn").forEach(btn => {
-          const t = btn.dataset.tone;
-          const isTSelected = isAgency ? isAgencyToneSelected(filename, t) : isToneSelected(filename, t);
-          btn.classList.toggle("is-selected-version", isTSelected);
-          btn.innerHTML = `${getToneShort(t, shoot)}${isTSelected ? " &#10003;" : ""}`;
-        });
-      }
+      if (card) refreshProofCardSelectionState(card, shoot);
     }
 
     // Change tone for a single image preview
     function setItemTone(filename, tone) {
       itemTones[filename] = tone;
-      const imgObj = shoot.images ? shoot.images.find(i => i.filename === filename) : null;
+      const imgObj = findShootImage(shoot, filename);
       if (!imgObj) return;
 
       const card = container.querySelector(`.portal-proof-card[data-filename="${filename}"]`);
@@ -7448,8 +7612,11 @@
         const imgEl = card.querySelector(".portal-proof-img");
         if (imgEl) {
           const newBlobKey = getBlobKeyForImage(imgObj, tone);
+          const nextSrc = resolveImageSrc(imgObj, tone) || PROOF_PLACEHOLDER_SRC;
           imgEl.dataset.blobKey = newBlobKey;
-          imgEl.src = resolveImageSrc(imgObj, tone) || "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='400' viewBox='0 0 300 400'%3E%3Crect width='300' height='400' fill='%23161616'/%3E%3C/svg%3E";
+          imgEl.dataset.targetSrc = nextSrc;
+          imgEl.dataset.hydrated = "1";
+          imgEl.src = nextSrc;
         }
 
         // Update active tone button styling
@@ -7486,7 +7653,7 @@
       }
     }
 
-    // Set Global Baseline Tone
+    // Set Global Baseline Tone (update existing cards in-place to avoid rebuilding 300+ DOM nodes)
     function setGlobalTone(tone) {
       if (tone === "__default__") {
         globalToneOverride = null;
@@ -7503,7 +7670,58 @@
 
       // Clear per-item overrides so all items inherit the selected baseline (or per-look defaults)
       itemTones = {};
-      renderGalleryContent();
+
+      if (!sectionsContainer) {
+        renderGalleryContent();
+        return;
+      }
+      const cards = sectionsContainer.querySelectorAll(".portal-proof-card");
+      cards.forEach(card => {
+        const fn = card.dataset.filename;
+        const imgObj = findShootImage(shoot, fn);
+        if (!imgObj) return;
+        const nextTone = getImageActiveTone(fn, shoot);
+
+        const imgEl = card.querySelector(".portal-proof-img");
+        if (imgEl) {
+          imgEl.dataset.blobKey = getBlobKeyForImage(imgObj, nextTone);
+          const nextSrc = resolveImageSrc(imgObj, nextTone) || PROOF_PLACEHOLDER_SRC;
+          imgEl.dataset.targetSrc = nextSrc;
+          if (imgEl.dataset.hydrated === "1" && imgEl.getAttribute("src") !== nextSrc) {
+            imgEl.src = nextSrc;
+          }
+        }
+
+        card.querySelectorAll(".card-tone-btn").forEach(btn => {
+          btn.classList.toggle("is-active", btn.dataset.tone === nextTone);
+        });
+
+        const currentTier = (isTfp && !isAgency) ? getSelectionTier(fn, nextTone) : null;
+        const heart = card.querySelector(".portal-select-heart");
+        if (heart) {
+          const isHeartActive = (isTfp && !isAgency) ? (currentTier === "favourite") : isToneSelected(fn, nextTone);
+          const favBlocked = !!(isTfp && !isAgency && !isHeartActive && getTfpCounts(selectedMap).favourites >= tfpFavLimit);
+          heart.dataset.tone = nextTone;
+          heart.classList.toggle("is-active", isHeartActive);
+          heart.classList.toggle("is-limit-reached", favBlocked);
+          const path = heart.querySelector("path");
+          if (path) path.setAttribute("fill", isHeartActive ? "currentColor" : "none");
+        }
+        const likeBtn = card.querySelector(".portal-select-like");
+        if (likeBtn) {
+          const isLikeActive = !!(isTfp && !isAgency && currentTier === "like");
+          likeBtn.dataset.tone = nextTone;
+          likeBtn.classList.toggle("is-active", isLikeActive);
+        }
+        const starBtn = card.querySelector(".portal-agency-star-btn");
+        if (starBtn) {
+          const isCurrentAgToneSel = isAgencyToneSelected(fn, nextTone);
+          starBtn.dataset.tone = nextTone;
+          starBtn.classList.toggle("is-active", isCurrentAgToneSel);
+          const poly = starBtn.querySelector("polygon");
+          if (poly) poly.setAttribute("fill", isCurrentAgToneSel ? "currentColor" : "none");
+        }
+      });
     }
 
     // Bind Global Tone Buttons
