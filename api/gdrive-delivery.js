@@ -474,6 +474,7 @@ export default async function handler(req, res) {
 
     const rawFolder = parsedUrl.searchParams.get("folderId") || parsedUrl.searchParams.get("url") || "";
     const mode = (parsedUrl.searchParams.get("mode") || "delivery").trim().toLowerCase() === "digitals" ? "digitals" : "delivery";
+    const isFresh = parsedUrl.searchParams.get("fresh") === "1";
     const folderId = extractFolderId(rawFolder);
     if (!folderId) {
       return sendJson(res, 400, { error: "Missing or invalid Google Drive folder URL or folderId" });
@@ -487,7 +488,12 @@ export default async function handler(req, res) {
     }
 
     const catalog = buildDeliveryCatalog(effectiveFolderId, collectedFiles, mode);
-    return sendJson(res, 200, catalog, "public, s-maxage=300, stale-while-revalidate=3600");
+    return sendJson(
+      res,
+      200,
+      catalog,
+      isFresh ? "no-store, max-age=0" : "public, s-maxage=300, stale-while-revalidate=3600"
+    );
   } catch (err) {
     console.error("[gdrive-delivery] Error:", err);
     return sendJson(res, 500, { error: err.message || "Google Drive delivery lookup failed" });

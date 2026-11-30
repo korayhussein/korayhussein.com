@@ -183,6 +183,57 @@
     return Boolean(shoot && (shoot.deliveryFolderId || extractDriveFolderId(shoot.deliveryDriveUrl || "")));
   }
 
+  function isStagedLookDelivery(shoot) {
+    return Boolean(shoot && shoot.deliveryLookMode === "staged");
+  }
+
+  function getShootLiveLookIds(shoot) {
+    if (!shoot || !Array.isArray(shoot.deliveryLiveLooks)) return [];
+    return shoot.deliveryLiveLooks
+      .map(id => String(id || "").trim().toLowerCase())
+      .filter(Boolean);
+  }
+
+  function hasClientVisibleDelivery(shoot) {
+    if (!hasShootDelivery(shoot)) return false;
+    if (isStagedLookDelivery(shoot)) {
+      return getShootLiveLookIds(shoot).length > 0;
+    }
+    return Boolean(shoot && shoot.deliveryReady);
+  }
+
+  function filterCatalogForShootDelivery(rawCatalog, shoot, isDigitalsMode) {
+    if (!rawCatalog || isDigitalsMode || !isStagedLookDelivery(shoot)) return rawCatalog;
+    const liveSet = new Set(getShootLiveLookIds(shoot));
+    const allLooks = Array.isArray(rawCatalog.looks) ? rawCatalog.looks : [];
+    const allCatalogLookIds = new Set(
+      allLooks.map(l => String(l && l.id || "").trim().toLowerCase()).filter(Boolean)
+    );
+    const visibleLooks = allLooks.filter(l => liveSet.has(String(l && l.id || "").trim().toLowerCase()));
+    const allGrids = Array.isArray(rawCatalog.grids) ? rawCatalog.grids : [];
+    const visibleGrids = allGrids.filter(g => {
+      const gk = String(g && g.lookKey || "").trim().toLowerCase();
+      if (allCatalogLookIds.has(gk)) return liveSet.has(gk);
+      return liveSet.has("__grids__") || (allLooks.length > 0 && visibleLooks.length === allLooks.length);
+    });
+    const totalPortraits = visibleLooks.reduce((sum, l) => sum + ((l && Array.isArray(l.items)) ? l.items.length : 0), 0);
+    return {
+      ...rawCatalog,
+      looks: visibleLooks,
+      grids: visibleGrids,
+      totalPortraits,
+      totalGrids: visibleGrids.length
+    };
+  }
+
+  function clearDeliveryCatalogCacheForFolder(folderId) {
+    if (!folderId || typeof deliveryCatalogCache !== "object") return;
+    const prefix = `${folderId}::delivery`;
+    Object.keys(deliveryCatalogCache).forEach(k => {
+      if (k.startsWith(prefix)) delete deliveryCatalogCache[k];
+    });
+  }
+
   function hasShootDigitals(shoot) {
     return Boolean(shoot && (shoot.digitalsFolderId || extractDriveFolderId(shoot.digitalsDriveUrl || "")));
   }
@@ -1034,19 +1085,23 @@
     }
   }
 
-  async function sendClientDeliveryReadyEmail(shoot, recipientEmail) {
-    const cleanEmail = String(recipientEmail || "").trim();
-    if (!shoot || !isValidEmailAddress(cleanEmail)) {
-      return { ok: false, error: "Please enter a valid client e-mail address." };
-    }
+  function buildClientDeliveryNotificationUrl(shoot) {
     const baseOrigin = (typeof window !== "undefined" && window.location && /^https?:/.test(window.location.origin))
       ? `${window.location.origin}/`
       : "https://korayhussein.com/";
     const portalBaseSlug = (typeof window !== "undefined" && typeof window.getCustomPageSlug === "function")
       ? window.getCustomPageSlug("client-portal")
       : "client-portal";
-    const codeQuery = shoot.code ? `?code=${encodeURIComponent(shoot.code)}` : "";
-    const deliveryUrl = `${baseOrigin}${portalBaseSlug}/${encodeURIComponent(shoot.id)}/delivery${codeQuery}`;
+    const codeQuery = shoot && shoot.code ? `?code=${encodeURIComponent(shoot.code)}` : "";
+    return `${baseOrigin}${portalBaseSlug}/${encodeURIComponent((shoot && shoot.id) || "")}/delivery${codeQuery}`;
+  }
+
+  async function postDeliveryReadyNotification(shoot, recipientEmail, extraFields = {}) {
+    const cleanEmail = String(recipientEmail || "").trim();
+    if (!shoot || !isValidEmailAddress(cleanEmail)) {
+      return { ok: false, error: "Please enter a valid client e-mail address." };
+    }
+    const deliveryUrl = buildClientDeliveryNotificationUrl(shoot);
 
     try {
       const res = await fetch("/api/send-email", {
@@ -1059,10 +1114,8 @@
           shoot_title: shoot.shootTitle || shoot.deliveryHeading || "your shoot",
           access_code: shoot.code || "",
           delivery_url: deliveryUrl,
-          ...(shoot.deliveryEmailSubject ? { subject: shoot.deliveryEmailSubject } : {}),
-          ...(shoot.deliveryEmailHeading ? { email_heading: shoot.deliveryEmailHeading } : {}),
-          ...(shoot.deliveryEmailBody ? { custom_message: shoot.deliveryEmailBody } : {}),
-          ...(shoot.deliveryEmailFooter ? { footer_note: shoot.deliveryEmailFooter } : {})
+          ...(shoot.deliveryEmailFooter ? { footer_note: shoot.deliveryEmailFooter } : {}),
+          ...extraFields
         })
       });
       const json = await res.json().catch(() => ({}));
@@ -1070,6 +1123,27 @@
     } catch (e) {
       return { ok: false, error: e.message || "Network error sending email" };
     }
+  }
+
+  async function sendClientDeliveryReadyEmail(shoot, recipientEmail) {
+    return postDeliveryReadyNotification(shoot, recipientEmail, {
+      ...(shoot && shoot.deliveryEmailSubject ? { subject: shoot.deliveryEmailSubject } : {}),
+      ...(shoot && shoot.deliveryEmailHeading ? { email_heading: shoot.deliveryEmailHeading } : {}),
+      ...(shoot && shoot.deliveryEmailBody ? { custom_message: shoot.deliveryEmailBody } : {})
+    });
+  }
+
+  async function sendClientLookReadyEmail(shoot, lookTitle, recipientEmail) {
+    const cleanLookTitle = String(lookTitle || "Your Next Look").trim();
+    const shootLabel = (shoot && (shoot.shootTitle || shoot.clientName)) ? ` — ${shoot.shootTitle || shoot.clientName}` : "";
+    const customMsg = `I've finished editing ${cleanLookTitle}${shoot && shoot.shootTitle ? ` from ${shoot.shootTitle}` : ""} — your retouched images for this look are now live on your private delivery page ready to view and download.\n\nI'm still working on your remaining images and will let you know as soon as the next set is ready.`;
+    return postDeliveryReadyNotification(shoot, recipientEmail, {
+      email_kicker: "NEW RETOUCHED LOOK READY",
+      subject: `${cleanLookTitle} Is Ready${shootLabel} | Koray Hussein Photography`,
+      email_heading: `${cleanLookTitle} is ready to view & download`,
+      custom_message: customMsg,
+      cta_label: `View & Download ${cleanLookTitle} →`
+    });
   }
 
   let autoSyncAgencyTimer = null;
@@ -2938,6 +3012,26 @@
     `;
   }
 
+  function renderDeliveryCalloutBannerHtml(shoot) {
+    if (!hasClientVisibleDelivery(shoot)) return "";
+    const staged = isStagedLookDelivery(shoot);
+    const liveCount = staged ? getShootLiveLookIds(shoot).length : 0;
+    const copyText = staged
+      ? `${liveCount === 1 ? "1 retouched look is" : `${liveCount} retouched looks are`} now ready to view, save to Camera Roll, or download as a full-resolution .ZIP.`
+      : "Your final retouched portraits are ready to view, save to Camera Roll, or download as a full-resolution .ZIP.";
+    return `
+      <div class="portal-digitals-callout-bar" id="portal-delivery-callout-bar">
+        <div class="portal-digitals-callout-copy">
+          <span class="portal-digitals-callout-badge">&#10022; Retouched Edits Ready</span>
+          <p class="portal-digitals-callout-text">${escapeHtml(copyText)}</p>
+        </div>
+        <button type="button" class="portal-digitals-callout-btn" data-open-delivery="${escapeHtml(shoot.id)}">
+          View Retouched Edits &rarr;
+        </button>
+      </div>
+    `;
+  }
+
   function renderTfpGuideBannerHtml(shoot) {
     const limit = getTfpFavLimit(shoot);
     const customText = (shoot && typeof shoot.tfpNotice === "string" && shoot.tfpNotice.trim())
@@ -3648,7 +3742,7 @@
                           <button type="button" class="portal-card-btn is-secondary-btn" data-action="copy-digitals" data-shoot-id="${s.id}" title="Copy shareable Digitals URL">Copy Digitals Link &#128279;</button>
                         ` : ""}
                         ${hasDeliveryLink ? `
-                          <button type="button" class="portal-card-btn is-delivery-btn" data-action="delivery" data-shoot-id="${s.id}" title="Open Final Retouched Delivery Page">&#10022; Final Delivery &rarr;</button>
+                          <button type="button" class="portal-card-btn is-delivery-btn" data-action="delivery" data-shoot-id="${s.id}" title="Open Final Retouched Delivery Page">&#10022; Final Delivery${isStagedLookDelivery(s) ? ` (${getShootLiveLookIds(s).length}${Array.isArray(s.deliveryKnownLooks) && s.deliveryKnownLooks.length ? `/${s.deliveryKnownLooks.length}` : ""} Live)` : ""} &rarr;</button>
                           <button type="button" class="portal-card-btn is-secondary-btn" data-action="copy-delivery" data-shoot-id="${s.id}" title="Copy shareable Final Delivery URL">Copy Delivery Link &#128279;</button>
                         ` : ""}
                       </div>
@@ -4622,8 +4716,13 @@
       deliveryReady: existingShoot ? !!existingShoot.deliveryReady : false,
       deliveryHeading: existingShoot ? (existingShoot.deliveryHeading || "") : "",
       deliveryHeroFileId: existingShoot ? (existingShoot.deliveryHeroFileId || "") : "",
+      deliveryLookMode: (existingShoot && existingShoot.deliveryLookMode === "staged") ? "staged" : "all",
+      deliveryLiveLooks: (existingShoot && Array.isArray(existingShoot.deliveryLiveLooks)) ? existingShoot.deliveryLiveLooks.map(s => String(s || "").trim().toLowerCase()).filter(Boolean) : [],
+      deliveryKnownLooks: (existingShoot && Array.isArray(existingShoot.deliveryKnownLooks)) ? [...existingShoot.deliveryKnownLooks] : [],
+      deliveryCacheBust: (existingShoot && existingShoot.deliveryCacheBust) || 0,
+      deliveryLookEmailLog: (existingShoot && existingShoot.deliveryLookEmailLog && typeof existingShoot.deliveryLookEmailLog === "object") ? { ...existingShoot.deliveryLookEmailLog } : {},
       clientNotifyEmail: (existingShoot && existingShoot.clientNotifyEmail) || (editShootId ? loadClientNotifyEmail(editShootId) : "") || "",
-      sendDeliveryEmailOnSave: !(existingShoot && existingShoot.deliveryEmailSentAt),
+      sendDeliveryEmailOnSave: !(existingShoot && (existingShoot.deliveryEmailSentAt || existingShoot.deliveryLookMode === "staged")),
       ...(() => {
         let defTpl = {};
         try {
@@ -4648,6 +4747,51 @@
       customToneLabels: existingShoot && existingShoot.customToneLabels ? { ...existingShoot.customToneLabels } : {},
       looks: initialLooks
     };
+
+    function renderBuilderDriveLooksListHtml() {
+      const known = Array.isArray(builderState.deliveryKnownLooks) ? builderState.deliveryKnownLooks : [];
+      if (!known.length) {
+        const hasUrl = Boolean(extractDriveFolderId(builderState.deliveryDriveUrl || ""));
+        return `<div class="portal-drive-looks-empty">${hasUrl ? "Click &ldquo;Refresh from Google Drive&rdquo; above to load look folders from your Drive link." : "Paste your Google Drive Final Delivery folder link above to load look switches."}</div>`;
+      }
+      const liveSet = new Set((builderState.deliveryLiveLooks || []).map(id => String(id || "").trim().toLowerCase()));
+      const emailLog = builderState.deliveryLookEmailLog || {};
+      return known.map(lk => {
+        const lookId = String(lk.id || "").trim().toLowerCase();
+        const isLive = liveSet.has(lookId);
+        const sentTs = emailLog[lookId];
+        const sentNote = sentTs ? ` &middot; Emailed ${new Date(sentTs).toLocaleDateString()} &#10003;` : "";
+        const metaParts = [
+          typeof lk.count === "number" ? `${lk.count} ${lk.count === 1 ? "image" : "images"}` : "",
+          lk.tones ? lk.tones : ""
+        ].filter(Boolean).join(" &middot; ");
+        return `
+          <div class="portal-drive-look-row ${isLive ? "is-live" : "is-hidden"}" data-drive-look-row="${escapeHtml(lookId)}">
+            <div class="portal-drive-look-info">
+              <span class="portal-drive-look-title">${escapeHtml(lk.title)}</span>
+              <span class="portal-drive-look-meta">${metaParts}${sentNote}</span>
+            </div>
+            <div class="portal-drive-look-controls">
+              <div class="portal-drive-look-switches" role="group" aria-label="Visibility for ${escapeHtml(lk.title)}">
+                <button type="button" class="portal-drive-look-toggle ${isLive ? "is-live-active" : ""}" data-drive-look-set="live" data-drive-look-id="${escapeHtml(lookId)}">${isLive ? "&#10003; Live" : "Live"}</button>
+                <button type="button" class="portal-drive-look-toggle ${!isLive ? "is-hidden-active" : ""}" data-drive-look-set="hidden" data-drive-look-id="${escapeHtml(lookId)}">${!isLive ? "&#10003; Hidden" : "Hidden"}</button>
+              </div>
+              <button type="button" class="portal-btn-secondary portal-drive-look-email-btn" data-email-look-id="${escapeHtml(lookId)}" data-email-look-title="${escapeHtml(lk.title)}" ${!isLive ? 'disabled title="Switch this look to Live first"' : ""}>
+                &#9993; ${sentTs ? "Resend &ldquo;Look Ready&rdquo;" : "Email &ldquo;Look Ready&rdquo;"}
+              </button>
+            </div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    function getBuilderDriveLooksSummaryText() {
+      const known = Array.isArray(builderState.deliveryKnownLooks) ? builderState.deliveryKnownLooks : [];
+      if (!known.length) return "No Drive looks loaded yet";
+      const liveSet = new Set((builderState.deliveryLiveLooks || []).map(id => String(id || "").trim().toLowerCase()));
+      const liveCount = known.filter(lk => liveSet.has(String(lk.id || "").trim().toLowerCase())).length;
+      return `${liveCount} of ${known.length} ${known.length === 1 ? "look" : "looks"} Live`;
+    }
 
     function renderPageHtml() {
       container.innerHTML = `
@@ -4750,9 +4894,44 @@
               <div class="portal-builder-delivery-box" style="margin-top: 18px; padding: 16px; border: 1px solid rgba(223, 196, 155, 0.28); border-radius: 10px; background: rgba(223, 196, 155, 0.04);">
                 <div class="portal-form-group" style="margin-bottom: 12px;">
                   <label class="portal-form-label" for="builder-delivery-drive-url">Final Delivery &mdash; Google Drive Folder Link (Optional)</label>
-                  <input type="url" id="builder-delivery-drive-url" class="portal-form-input" placeholder="https://drive.google.com/drive/folders/... (set sharing to Anyone with the link)" value="${escapeHtml(builderState.deliveryDriveUrl || "")}">
+                  <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px;">
+                    <input type="url" id="builder-delivery-drive-url" class="portal-form-input" style="flex: 1 1 280px;" placeholder="https://drive.google.com/drive/folders/... (set sharing to Anyone with the link)" value="${escapeHtml(builderState.deliveryDriveUrl || "")}">
+                    <button type="button" class="portal-btn-secondary" id="builder-refresh-drive-btn" style="padding: 9px 14px; font-size: 12px; white-space: nowrap;">&#8635; Refresh from Google Drive</button>
+                  </div>
                   <span class="portal-form-help">Automatically organises Looks, Tones (Colour, BNW, Faded, High Key), Close Ups &amp; Grid Layouts into Design 01 Split-Hero Final Delivery on korayhussein.com — uses zero R2 storage.</span>
                 </div>
+
+                <div class="portal-form-group" style="margin-bottom: 14px; padding: 12px 14px; border-radius: 8px; border: 1px solid rgba(223, 196, 155, 0.2); background: rgba(0, 0, 0, 0.14);">
+                  <label class="portal-form-label">Look Release Mode</label>
+                  <div class="portal-delivery-mode-pills" role="group" aria-label="Look release mode">
+                    <button type="button" class="portal-delivery-mode-btn ${builderState.deliveryLookMode !== "staged" ? "is-active" : ""}" data-delivery-look-mode="all">
+                      Deliver All Together
+                    </button>
+                    <button type="button" class="portal-delivery-mode-btn ${builderState.deliveryLookMode === "staged" ? "is-active" : ""}" data-delivery-look-mode="staged">
+                      &#10022; Deliver Look by Look
+                    </button>
+                  </div>
+                  <span class="portal-form-help" id="builder-delivery-look-mode-help">
+                    ${builderState.deliveryLookMode === "staged"
+                      ? "New look folders dropped into Google Drive stay Hidden until you switch them to Live below. Unfinished looks are completely hidden from the client."
+                      : "All look folders inside your Google Drive link show automatically on the delivery page."}
+                  </span>
+
+                  <div class="portal-drive-looks-panel" id="builder-drive-looks-panel" style="display: ${builderState.deliveryLookMode === "staged" ? "block" : "none"};">
+                    <div class="portal-drive-looks-toolbar">
+                      <span class="portal-drive-looks-summary" id="builder-drive-looks-summary">${escapeHtml(getBuilderDriveLooksSummaryText())}</span>
+                      <div class="portal-drive-looks-bulk-btns">
+                        <button type="button" class="portal-btn-secondary" id="builder-looks-all-live-btn" style="padding: 5px 10px; font-size: 11.5px;">Switch All Live</button>
+                        <button type="button" class="portal-btn-secondary" id="builder-looks-hide-all-btn" style="padding: 5px 10px; font-size: 11.5px;">Hide All</button>
+                      </div>
+                    </div>
+                    <div class="portal-drive-looks-list" id="builder-drive-looks-list">
+                      ${renderBuilderDriveLooksListHtml()}
+                    </div>
+                    <span id="builder-drive-looks-status" style="display: block; margin-top: 8px; font-size: 12px; color: var(--text-muted);"></span>
+                  </div>
+                </div>
+
                 <div class="portal-form-group" style="margin-bottom: 12px;">
                   <label class="portal-form-label" for="builder-delivery-heading">Delivery Page Heading (Replaces &ldquo;Final Collection&rdquo;)</label>
                   <input type="text" id="builder-delivery-heading" class="portal-form-input" placeholder="final collection (or client name / custom title)" value="${escapeHtml(builderState.deliveryHeading || "")}">
@@ -4768,7 +4947,7 @@
                 </div>
                 <label style="display: inline-flex; align-items: center; gap: 10px; font-size: 13px; color: var(--text); cursor: pointer;">
                   <input type="checkbox" id="builder-delivery-ready" ${builderState.deliveryReady ? "checked" : ""} style="accent-color: #dfc49b; width: 16px; height: 16px;">
-                  <span><strong>Final Edits Ready</strong> &mdash; Open clients directly into their Final Delivery collection after entering their passcode</span>
+                  <span><strong>Open Delivery Page Straight Away</strong> &mdash; Send clients straight to their Delivery page after entering their passcode (or leave unticked so a &ldquo;Retouched Edits&rdquo; button appears inside their gallery)</span>
                 </label>
 
                 <div class="portal-form-group" style="margin-top: 14px; padding-top: 14px; border-top: 1px solid rgba(223, 196, 155, 0.2);">
@@ -5288,27 +5467,75 @@
       const deliveryUrlInput = container.querySelector("#builder-delivery-drive-url");
       const deliveryHeadingInput = container.querySelector("#builder-delivery-heading");
       const loadDriveHeroBtn = container.querySelector("#builder-load-drive-hero-btn");
+      const refreshDriveBtn = container.querySelector("#builder-refresh-drive-btn");
       const clearDriveHeroBtn = container.querySelector("#builder-clear-drive-hero-btn");
       const driveHeroStatus = container.querySelector("#builder-drive-hero-status");
       const driveHeroGrid = container.querySelector("#builder-drive-hero-grid");
+      const driveLooksPanel = container.querySelector("#builder-drive-looks-panel");
+      const driveLooksListEl = container.querySelector("#builder-drive-looks-list");
+      const driveLooksSummaryEl = container.querySelector("#builder-drive-looks-summary");
+      const driveLooksStatusEl = container.querySelector("#builder-drive-looks-status");
+      const driveModeHelpEl = container.querySelector("#builder-delivery-look-mode-help");
 
-      async function loadDriveHeroPicker() {
+      function updateBuilderDriveLooksUI() {
+        if (driveLooksListEl) driveLooksListEl.innerHTML = renderBuilderDriveLooksListHtml();
+        if (driveLooksSummaryEl) driveLooksSummaryEl.textContent = getBuilderDriveLooksSummaryText();
+      }
+
+      async function scanDriveCatalog(forceFresh = false) {
         const folderId = extractDriveFolderId(builderState.deliveryDriveUrl || "");
         if (!folderId) {
           if (driveHeroStatus) driveHeroStatus.textContent = "Paste a public Google Drive folder link above first.";
+          if (driveLooksStatusEl) driveLooksStatusEl.textContent = "Paste a public Google Drive folder link above first.";
           return;
         }
-        if (driveHeroStatus) driveHeroStatus.textContent = "Loading Drive portraits...";
+        if (driveHeroStatus) driveHeroStatus.textContent = forceFresh ? "Refreshing from Google Drive..." : "Loading Drive portraits...";
+        if (driveLooksStatusEl && builderState.deliveryLookMode === "staged") {
+          driveLooksStatusEl.textContent = forceFresh ? "Scanning Google Drive for new look folders..." : "Checking Google Drive look folders...";
+        }
         if (loadDriveHeroBtn) loadDriveHeroBtn.disabled = true;
+        if (refreshDriveBtn) refreshDriveBtn.disabled = true;
         try {
-          const heroCacheKey = `${folderId}::delivery`;
-          let data = deliveryCatalogCache[heroCacheKey];
+          if (forceFresh) {
+            clearDeliveryCatalogCacheForFolder(folderId);
+            builderState.deliveryCacheBust = Date.now();
+          }
+          const cbVal = builderState.deliveryCacheBust || 0;
+          const heroCacheKey = `${folderId}::delivery::${cbVal}`;
+          let data = forceFresh ? null : deliveryCatalogCache[heroCacheKey];
           if (!data) {
-            const res = await fetch(`/api/gdrive-delivery?folderId=${encodeURIComponent(folderId)}&mode=delivery`);
+            const url = `/api/gdrive-delivery?folderId=${encodeURIComponent(folderId)}&mode=delivery&v=2${forceFresh ? `&fresh=1&cb=${cbVal}` : (cbVal ? `&cb=${encodeURIComponent(cbVal)}` : "")}`;
+            const res = await fetch(url);
             data = await res.json();
             if (!res.ok) throw new Error(data.error || "Unable to read Drive folder.");
             deliveryCatalogCache[heroCacheKey] = data;
           }
+
+          const knownLooks = (data.looks || []).map(look => ({
+            id: String(look.id || "").trim().toLowerCase(),
+            title: look.title || "Look",
+            count: Array.isArray(look.items) ? look.items.length : 0,
+            tones: Array.isArray(look.tones) ? look.tones.map(t => t.label).filter(Boolean).join(" & ") : ""
+          })).filter(l => Boolean(l.id));
+
+          const knownIdsSet = new Set(knownLooks.map(l => l.id));
+          const unmappedGrids = (data.grids || []).filter(g => !knownIdsSet.has(String(g && g.lookKey || "").trim().toLowerCase()));
+          if (unmappedGrids.length > 0) {
+            knownLooks.push({
+              id: "__grids__",
+              title: "Grid Layouts",
+              count: unmappedGrids.length,
+              tones: ""
+            });
+          }
+          builderState.deliveryKnownLooks = knownLooks;
+          updateBuilderDriveLooksUI();
+          if (driveLooksStatusEl) {
+            driveLooksStatusEl.textContent = forceFresh
+              ? `Synced ${knownLooks.length} Drive ${knownLooks.length === 1 ? "folder" : "folders"} from Google Drive ✓`
+              : "";
+          }
+
           const portraits = [];
           (data.looks || []).forEach(look => {
             (look.items || []).forEach(item => {
@@ -5350,8 +5577,10 @@
           if (clearDriveHeroBtn) clearDriveHeroBtn.style.display = builderState.deliveryHeroFileId ? "" : "none";
         } catch (err) {
           if (driveHeroStatus) driveHeroStatus.textContent = err.message || "Failed to load Drive folder.";
+          if (driveLooksStatusEl) driveLooksStatusEl.textContent = err.message || "Failed to load Drive look folders.";
         } finally {
           if (loadDriveHeroBtn) loadDriveHeroBtn.disabled = false;
+          if (refreshDriveBtn) refreshDriveBtn.disabled = false;
         }
       }
 
@@ -5360,8 +5589,11 @@
           builderState.deliveryDriveUrl = deliveryUrlInput.value.trim();
         });
         deliveryUrlInput.addEventListener("change", () => {
-          if (extractDriveFolderId(builderState.deliveryDriveUrl)) loadDriveHeroPicker();
+          if (extractDriveFolderId(builderState.deliveryDriveUrl)) scanDriveCatalog(false);
         });
+      }
+      if (refreshDriveBtn) {
+        refreshDriveBtn.addEventListener("click", () => scanDriveCatalog(true));
       }
       if (deliveryHeadingInput) {
         deliveryHeadingInput.addEventListener("input", () => {
@@ -5369,7 +5601,7 @@
         });
       }
       if (loadDriveHeroBtn) {
-        loadDriveHeroBtn.addEventListener("click", loadDriveHeroPicker);
+        loadDriveHeroBtn.addEventListener("click", () => scanDriveCatalog(false));
       }
       if (clearDriveHeroBtn) {
         clearDriveHeroBtn.addEventListener("click", () => {
@@ -5380,7 +5612,126 @@
         });
       }
       if (extractDriveFolderId(builderState.deliveryDriveUrl)) {
-        loadDriveHeroPicker();
+        scanDriveCatalog(false);
+      }
+
+      container.querySelectorAll("[data-delivery-look-mode]").forEach(btn => {
+        btn.addEventListener("click", () => {
+          const chosenMode = btn.dataset.deliveryLookMode === "staged" ? "staged" : "all";
+          builderState.deliveryLookMode = chosenMode;
+          container.querySelectorAll("[data-delivery-look-mode]").forEach(b => {
+            b.classList.toggle("is-active", b.dataset.deliveryLookMode === chosenMode);
+          });
+          if (driveLooksPanel) {
+            driveLooksPanel.style.display = chosenMode === "staged" ? "block" : "none";
+          }
+          if (driveModeHelpEl) {
+            driveModeHelpEl.textContent = chosenMode === "staged"
+              ? "New look folders dropped into Google Drive stay Hidden until you switch them to Live below. Unfinished looks are completely hidden from the client."
+              : "All look folders inside your Google Drive link show automatically on the delivery page.";
+          }
+          const autoEmailChk = container.querySelector("#builder-send-delivery-email-chk");
+          if (chosenMode === "staged" && autoEmailChk) {
+            autoEmailChk.checked = false;
+            builderState.sendDeliveryEmailOnSave = false;
+          }
+          if (chosenMode === "staged" && extractDriveFolderId(builderState.deliveryDriveUrl) && !(builderState.deliveryKnownLooks && builderState.deliveryKnownLooks.length)) {
+            scanDriveCatalog(false);
+          }
+        });
+      });
+
+      if (driveLooksPanel) {
+        driveLooksPanel.addEventListener("click", async (e) => {
+          const switchBtn = e.target.closest("[data-drive-look-set]");
+          if (switchBtn) {
+            const lookId = String(switchBtn.dataset.driveLookId || "").trim().toLowerCase();
+            const mode = switchBtn.dataset.driveLookSet;
+            if (!lookId) return;
+            const liveSet = new Set((builderState.deliveryLiveLooks || []).map(id => String(id || "").trim().toLowerCase()));
+            if (mode === "live") liveSet.add(lookId);
+            else liveSet.delete(lookId);
+            builderState.deliveryLiveLooks = Array.from(liveSet);
+            builderState.deliveryCacheBust = Date.now();
+            updateBuilderDriveLooksUI();
+            if (driveLooksStatusEl) {
+              driveLooksStatusEl.textContent = `${mode === "live" ? "Switched Live" : "Hidden"} — remember to click Save Changes & Update Gallery at the bottom to publish ✓`;
+            }
+            return;
+          }
+
+          if (e.target.closest("#builder-looks-all-live-btn")) {
+            builderState.deliveryLiveLooks = (builderState.deliveryKnownLooks || []).map(lk => String(lk.id || "").trim().toLowerCase()).filter(Boolean);
+            builderState.deliveryCacheBust = Date.now();
+            updateBuilderDriveLooksUI();
+            if (driveLooksStatusEl) driveLooksStatusEl.textContent = "All looks switched Live — click Save Changes at the bottom to publish ✓";
+            return;
+          }
+
+          if (e.target.closest("#builder-looks-hide-all-btn")) {
+            builderState.deliveryLiveLooks = [];
+            builderState.deliveryCacheBust = Date.now();
+            updateBuilderDriveLooksUI();
+            if (driveLooksStatusEl) driveLooksStatusEl.textContent = "All looks set to Hidden.";
+            return;
+          }
+
+          const emailLookBtn = e.target.closest("[data-email-look-id]");
+          if (emailLookBtn) {
+            const lookId = String(emailLookBtn.dataset.emailLookId || "").trim().toLowerCase();
+            const lookTitle = String(emailLookBtn.dataset.emailLookTitle || "Your Next Look").trim();
+            const notifyInput = container.querySelector("#builder-client-notify-email");
+            const emailTarget = (notifyInput ? notifyInput.value : builderState.clientNotifyEmail).trim();
+            if (!isValidEmailAddress(emailTarget)) {
+              if (driveLooksStatusEl) driveLooksStatusEl.textContent = "Please enter a valid Client Notification E-mail below first.";
+              if (notifyInput && typeof notifyInput.focus === "function") notifyInput.focus();
+              return;
+            }
+            if (!isEditMode || !existingShoot) {
+              if (driveLooksStatusEl) driveLooksStatusEl.textContent = "Click 'Publish & Launch Gallery' at the bottom first, then send the look email.";
+              return;
+            }
+            const folderIdCheck = extractDriveFolderId(builderState.deliveryDriveUrl || "");
+            if (!folderIdCheck) {
+              if (driveLooksStatusEl) driveLooksStatusEl.textContent = "Please paste the Google Drive delivery folder link above first.";
+              return;
+            }
+
+            emailLookBtn.disabled = true;
+            emailLookBtn.textContent = "Saving & Sending...";
+            builderState.deliveryCacheBust = Date.now();
+            existingShoot.deliveryDriveUrl = (builderState.deliveryDriveUrl || "").trim();
+            existingShoot.deliveryFolderId = folderIdCheck;
+            existingShoot.deliveryHeading = (builderState.deliveryHeading || "").trim();
+            existingShoot.deliveryHeroFileId = (builderState.deliveryHeroFileId || "").trim();
+            existingShoot.deliveryReady = !!builderState.deliveryReady;
+            existingShoot.deliveryLookMode = builderState.deliveryLookMode === "staged" ? "staged" : "all";
+            existingShoot.deliveryLiveLooks = [...new Set((builderState.deliveryLiveLooks || []).map(id => String(id || "").trim().toLowerCase()).filter(Boolean))];
+            existingShoot.deliveryKnownLooks = [...(builderState.deliveryKnownLooks || [])];
+            existingShoot.deliveryCacheBust = builderState.deliveryCacheBust;
+            existingShoot.clientNotifyEmail = emailTarget;
+            existingShoot.deliveryEmailFooter = (builderState.deliveryEmailFooter || "").trim();
+            existingShoot.updatedAt = Date.now();
+
+            await saveCustomShoot(existingShoot);
+            clearDeliveryCatalogCacheForFolder(folderIdCheck);
+            saveClientNotifyEmail(existingShoot.id, emailTarget);
+
+            const res = await sendClientLookReadyEmail(existingShoot, lookTitle, emailTarget);
+            if (res.ok) {
+              if (!builderState.deliveryLookEmailLog) builderState.deliveryLookEmailLog = {};
+              builderState.deliveryLookEmailLog[lookId] = Date.now();
+              existingShoot.deliveryLookEmailLog = { ...builderState.deliveryLookEmailLog };
+              await saveCustomShoot(existingShoot);
+              updateBuilderDriveLooksUI();
+              if (driveLooksStatusEl) driveLooksStatusEl.textContent = `Sent "${lookTitle} is ready" notification to ${emailTarget} ✓`;
+            } else {
+              emailLookBtn.disabled = false;
+              emailLookBtn.innerHTML = `&#9993; Email &ldquo;Look Ready&rdquo;`;
+              if (driveLooksStatusEl) driveLooksStatusEl.textContent = `Could not send email: ${res.error || "Check email settings."}`;
+            }
+          }
+        });
       }
       const deliveryReadyInput = container.querySelector("#builder-delivery-ready");
       if (deliveryReadyInput) {
@@ -6381,6 +6732,11 @@
         deliveryReady: !!builderState.deliveryReady,
         deliveryHeading: (builderState.deliveryHeading || "").trim(),
         deliveryHeroFileId: (builderState.deliveryHeroFileId || "").trim(),
+        deliveryLookMode: builderState.deliveryLookMode === "staged" ? "staged" : "all",
+        deliveryLiveLooks: [...new Set((builderState.deliveryLiveLooks || []).map(id => String(id || "").trim().toLowerCase()).filter(Boolean))],
+        deliveryKnownLooks: Array.isArray(builderState.deliveryKnownLooks) ? builderState.deliveryKnownLooks : [],
+        deliveryCacheBust: deliveryFolderId ? Date.now() : (builderState.deliveryCacheBust || 0),
+        deliveryLookEmailLog: (builderState.deliveryLookEmailLog && typeof builderState.deliveryLookEmailLog === "object") ? builderState.deliveryLookEmailLog : {},
         clientNotifyEmail: (builderState.clientNotifyEmail || "").trim(),
         deliveryEmailSubject: (builderState.deliveryEmailSubject || "").trim(),
         deliveryEmailHeading: (builderState.deliveryEmailHeading || "").trim(),
@@ -6421,13 +6777,15 @@
       }
 
       await saveCustomShoot(updatedShoot);
+      if (deliveryFolderId) clearDeliveryCatalogCacheForFolder(deliveryFolderId);
       resetShootToneViewState(updatedShoot.id, true);
       try {
         localStorage.removeItem(`kh_delivery_custom_${shootId}`);
         localStorage.removeItem(`kh_digitals_custom_${shootId}`);
       } catch (e) {}
 
-      const landingSub = (updatedShoot.deliveryReady && hasDriveDelivery)
+      const hasVisibleStaged = updatedShoot.deliveryLookMode === "staged" && Array.isArray(updatedShoot.deliveryLiveLooks) && updatedShoot.deliveryLiveLooks.length > 0;
+      const landingSub = (hasDriveDelivery && (updatedShoot.deliveryReady || (hasVisibleStaged && totalFiles === 0)))
         ? "delivery"
         : ((totalFiles === 0 && hasDriveDigitals) ? "digitals" : "");
       submitBtn.textContent = builderState.isEditMode ? "Setup Saved ✓" : "Gallery Published ✓";
@@ -6618,6 +6976,9 @@
             ${(!isAgency && shoot.isCustom && isPhotographerAuth()) ? `
               <button type="button" class="portal-edit-setup-nav-btn" id="portal-edit-setup-btn" title="Edit gallery setup and tone names">&#9998; Edit Setup</button>
             ` : ""}
+            ${(hasClientVisibleDelivery(shoot) || (isPhotographerAuth() && hasShootDelivery(shoot))) ? `
+              <button type="button" class="portal-top-digitals-pill" data-open-delivery="${escapeHtml(shoot.id)}" title="View &amp; Download Retouched Portraits">&#10022; Retouched Edits</button>
+            ` : ""}
             ${hasShootDigitals(shoot) ? `
               <button type="button" class="portal-top-digitals-pill" data-open-digitals="${escapeHtml(shoot.id)}" title="View &amp; Download Full-Resolution Digitals">&#10022; Digitals</button>
             ` : ""}
@@ -6646,6 +7007,7 @@
           ${shoot.notes ? `<p class="portal-client-notes">${shoot.notes}</p>` : ""}
         </header>
 
+        ${(!isAgency && hasClientVisibleDelivery(shoot)) ? renderDeliveryCalloutBannerHtml(shoot) : ""}
         ${hasShootDigitals(shoot) ? renderDigitalsCalloutBannerHtml(shoot) : ""}
 
         ${!isAgency ? `
@@ -7201,6 +7563,17 @@
         }
       });
     }
+
+    container.querySelectorAll("[data-open-delivery]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const targetId = btn.dataset.openDelivery || shoot.id;
+        if (typeof window !== "undefined") {
+          window.location.hash = buildPortalRouteHash(`${targetId}/delivery`);
+        } else {
+          renderShootDeliveryPage(container, shoot, "delivery");
+        }
+      });
+    });
 
     container.querySelectorAll("[data-open-digitals]").forEach(btn => {
       btn.addEventListener("click", () => {
@@ -8239,6 +8612,9 @@
             &larr; Back to Proofs Gallery
           </button>
           <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+            ${(hasClientVisibleDelivery(shoot) || (isPhotographerAuth() && hasShootDelivery(shoot))) ? `
+              <button type="button" class="portal-top-digitals-pill" data-open-delivery="${escapeHtml(shoot.id)}">&#10022; Retouched Edits</button>
+            ` : ""}
             ${hasShootDigitals(shoot) ? `
               <button type="button" class="portal-top-digitals-pill" data-open-digitals="${escapeHtml(shoot.id)}">&#10022; Digitals</button>
             ` : ""}
@@ -8268,6 +8644,7 @@
           </p>
         </header>
 
+        ${hasClientVisibleDelivery(shoot) ? renderDeliveryCalloutBannerHtml(shoot) : ""}
         ${hasShootDigitals(shoot) ? renderDigitalsCalloutBannerHtml(shoot) : ""}
 
         ${isTfp ? renderTfpGuideBannerHtml(shoot) : renderExtraEditsBannerHtml()}
@@ -8432,6 +8809,17 @@
     if (emptyBtn) {
       emptyBtn.addEventListener("click", returnToGallery);
     }
+
+    container.querySelectorAll("[data-open-delivery]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const targetId = btn.dataset.openDelivery || shoot.id;
+        if (typeof window !== "undefined") {
+          window.location.hash = buildPortalRouteHash(`${targetId}/delivery`);
+        } else {
+          renderShootDeliveryPage(container, shoot, "delivery");
+        }
+      });
+    });
 
     container.querySelectorAll("[data-open-digitals]").forEach(btn => {
       btn.addEventListener("click", () => {
@@ -9341,7 +9729,7 @@
           <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
             ${hasProofs ? `<button type="button" class="portal-back-btn" id="delivery-proofs-btn">${backToAgency ? "&larr; Agency View" : "View Proofs"}</button>` : ""}
             ${(!isDigitalsMode && hasDigitals) ? `<button type="button" class="portal-top-digitals-pill" id="delivery-switch-digitals-btn">&#10022; Digitals</button>` : ""}
-            ${(isDigitalsMode && hasDelivery && shoot.deliveryReady) ? `<button type="button" class="portal-top-digitals-pill" id="delivery-switch-final-btn">&#10022; Retouched Gallery</button>` : ""}
+            ${(isDigitalsMode && hasDelivery && (shoot.deliveryReady || hasClientVisibleDelivery(shoot))) ? `<button type="button" class="portal-top-digitals-pill" id="delivery-switch-final-btn">&#10022; Retouched Gallery</button>` : ""}
             <span class="portal-review-quota-pill is-submitted">
               <span class="portal-status-dot"></span>
               ${pillText}
@@ -9421,38 +9809,73 @@
     }
 
     const apiMode = isDigitalsMode ? "digitals" : "delivery";
-    const cacheKey = `${folderId}::${apiMode}`;
-    let catalog = deliveryCatalogCache[cacheKey] || null;
-    if (!catalog) {
+    const cbVal = (!isDigitalsMode && shoot.deliveryCacheBust) ? shoot.deliveryCacheBust : 0;
+    const cacheKey = `${folderId}::${apiMode}::${cbVal}`;
+    let rawCatalog = deliveryCatalogCache[cacheKey] || null;
+    if (!rawCatalog) {
       try {
-        const res = await fetch(`/api/gdrive-delivery?folderId=${encodeURIComponent(folderId)}&mode=${apiMode}&v=2`);
+        const res = await fetch(`/api/gdrive-delivery?folderId=${encodeURIComponent(folderId)}&mode=${apiMode}&v=2${cbVal ? `&cb=${encodeURIComponent(cbVal)}` : ""}`);
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || "Unable to load Google Drive folder.");
-        catalog = data;
-        deliveryCatalogCache[cacheKey] = catalog;
+        rawCatalog = data;
+        deliveryCatalogCache[cacheKey] = rawCatalog;
       } catch (err) {
         contentRoot.innerHTML = `
           <div class="portal-empty-state">
             <p class="portal-empty-title">${isDigitalsMode ? "Couldn't Load Digitals Folder" : "Couldn't Load Delivery Folder"}</p>
             <p class="portal-empty-desc">${escapeHtml(err.message || "Check that Google Drive folder sharing is set to Anyone with the link.")}</p>
-            ${folderUrl ? `<a href="${escapeHtml(folderUrl)}" target="_blank" rel="noopener noreferrer" class="portal-delivery-btn is-gold" style="margin-top: 16px; display: inline-flex; text-decoration: none;">Open Google Drive Folder &nearr;</a>` : ""}
+            ${(folderUrl && (isDigitalsMode || !isStagedLookDelivery(shoot))) ? `<a href="${escapeHtml(folderUrl)}" target="_blank" rel="noopener noreferrer" class="portal-delivery-btn is-gold" style="margin-top: 16px; display: inline-flex; text-decoration: none;">Open Google Drive Folder &nearr;</a>` : ""}
           </div>
         `;
         return;
       }
     }
 
-    if (isDigitalsMode && catalog) {
+    if (isDigitalsMode && rawCatalog) {
       const normalizeDigitalsTitle = (t) => (!t || /^(?:final\s+edits?|digitals\s*&?\s*polaroids?)$/i.test(String(t).trim())) ? "Digitals" : String(t).trim();
-      (catalog.looks || []).forEach(lk => {
+      (rawCatalog.looks || []).forEach(lk => {
         lk.title = normalizeDigitalsTitle(lk.title);
         (lk.items || []).forEach(it => {
           it.lookTitle = normalizeDigitalsTitle(it.lookTitle);
         });
       });
-      (catalog.grids || []).forEach(gr => {
+      (rawCatalog.grids || []).forEach(gr => {
         gr.lookTitle = normalizeDigitalsTitle(gr.lookTitle);
       });
+    }
+
+    const isStagedDelivery = !isDigitalsMode && isStagedLookDelivery(shoot);
+    const catalog = isStagedDelivery
+      ? filterCatalogForShootDelivery(rawCatalog, shoot, isDigitalsMode)
+      : rawCatalog;
+
+    if (isStagedDelivery && (!catalog.looks || catalog.looks.length === 0)) {
+      const rawCount = (rawCatalog && Array.isArray(rawCatalog.looks)) ? rawCatalog.looks.length : 0;
+      contentRoot.innerHTML = isPhotographer
+        ? `
+          <div class="portal-empty-state">
+            <p class="portal-empty-title">No Looks Switched to Live Yet</p>
+            <p class="portal-empty-desc">Look-by-Look Delivery is enabled on this shoot (${rawCount} ${rawCount === 1 ? "look folder" : "look folders"} found in Google Drive, all currently hidden from the client).</p>
+            ${shoot.isCustom ? `<button type="button" class="portal-delivery-btn is-gold" id="delivery-empty-edit-setup-btn" style="margin-top: 16px;">&#9998; Open Shoot Setup to Switch Looks Live &rarr;</button>` : ""}
+          </div>
+        `
+        : `
+          <div class="portal-empty-state">
+            <p class="portal-empty-title">Retouched Images In Progress</p>
+            <p class="portal-empty-desc">Your retouched portraits are currently being prepared &mdash; each finished look will appear here as soon as it is ready.</p>
+          </div>
+        `;
+      const emptyEditBtn = contentRoot.querySelector("#delivery-empty-edit-setup-btn");
+      if (emptyEditBtn) {
+        emptyEditBtn.addEventListener("click", () => {
+          if (typeof window !== "undefined") {
+            window.location.hash = buildPortalRouteHash(`${shoot.id}/edit`);
+          } else {
+            renderGalleryBuilderPage(container, shoot.id);
+          }
+        });
+      }
+      return;
     }
 
     const customStorageKey = isDigitalsMode ? `kh_digitals_custom_${shoot.id}` : `kh_delivery_custom_${shoot.id}`;
@@ -9773,6 +10196,14 @@
       }
     }
 
+    function formatDeliveryLookNum(look, lIdx) {
+      if (isStagedDelivery && look && look.title) {
+        const m = String(look.title).trim().match(/^look\s*0*(\d+)\b/i);
+        if (m && m[1]) return String(parseInt(m[1], 10)).padStart(2, "0");
+      }
+      return String(lIdx + 1).padStart(2, "0");
+    }
+
     function renderLookSectionInner(look, lIdx) {
       const visibleItems = getLookVisibleItems(look);
       const activeTone = getLookActiveTone(look);
@@ -9803,7 +10234,7 @@
         sectionHeaderHtml = `
           <div class="portal-delivery-section-header">
             <div class="portal-delivery-section-meta-col">
-              ${isDigitalsMode ? "" : `<span class="portal-delivery-section-kicker">LOOK ${String(lIdx + 1).padStart(2, "0")}</span>`}
+              ${isDigitalsMode ? "" : `<span class="portal-delivery-section-kicker">LOOK ${formatDeliveryLookNum(look, lIdx)}</span>`}
               <h2 class="portal-delivery-section-title">${escapeHtml(look.title)}</h2>
               <span class="portal-delivery-section-meta">${visibleItems.length} ${visibleItems.length === 1 ? (isDigitalsMode ? "Digital" : "Portrait") : (isDigitalsMode ? "Digitals" : "Portraits")}${activeToneObj ? ` &middot; ${escapeHtml(activeToneObj.label)}` : ""}</span>
               ${hasMultiTones ? `
@@ -9877,6 +10308,10 @@
               </div>
               <div class="portal-delivery-customizer-actions">
                 <button type="button" class="portal-delivery-mini-btn is-gold-outline" id="delivery-toggle-hero-picker-btn">Pick Top Image &darr;</button>
+                ${(!isDigitalsMode && shoot.isCustom) ? `
+                  <button type="button" class="portal-delivery-mini-btn" id="delivery-manage-looks-btn">&#9998; Manage Live Looks${isStagedDelivery ? ` (${(catalog.looks || []).length}/${(rawCatalog.looks || []).length} Live)` : ""}</button>
+                  <button type="button" class="portal-delivery-mini-btn" id="delivery-refresh-drive-btn">&#8635; Refresh Drive</button>
+                ` : ""}
                 <span class="portal-delivery-customizer-status" id="delivery-custom-status"></span>
               </div>
             </div>
@@ -9914,7 +10349,7 @@
 
             <p class="portal-delivery-res-note">For Full Resolution images, please download the .ZIP file.</p>
 
-            ${resolvedFolderUrl ? `
+            ${(resolvedFolderUrl && (isDigitalsMode || !isStagedDelivery)) ? `
               <a href="${escapeHtml(resolvedFolderUrl)}" target="_blank" rel="noopener noreferrer" class="portal-delivery-drive-link">
                 Google Drive Archive (Full Folder) &nearr;
               </a>
@@ -9935,7 +10370,7 @@
             <div class="portal-delivery-jump-pills">
               ${catalog.looks.map((l, idx) => `
                 <a href="#delivery-look-${l.id}" class="portal-delivery-jump-pill" data-target="delivery-look-${l.id}">
-                  ${isDigitalsMode ? escapeHtml(l.title) : `0${idx + 1} &middot; ${escapeHtml(l.title)}`}
+                  ${isDigitalsMode ? escapeHtml(l.title) : `${formatDeliveryLookNum(l, idx)} &middot; ${escapeHtml(l.title)}`}
                 </a>
               `).join("")}
               ${catalog.grids.length > 0 ? `
@@ -10055,6 +10490,49 @@
             persistDeliveryCustomization();
             if (customStatusEl) customStatusEl.textContent = "Top image updated ✓";
           });
+        });
+      }
+
+      const manageLooksBtn = contentRoot.querySelector("#delivery-manage-looks-btn");
+      if (manageLooksBtn) {
+        manageLooksBtn.addEventListener("click", () => {
+          if (typeof window !== "undefined") {
+            window.location.hash = buildPortalRouteHash(`${shoot.id}/edit`);
+          } else {
+            renderGalleryBuilderPage(container, shoot.id);
+          }
+        });
+      }
+
+      const refreshDeliveryBtn = contentRoot.querySelector("#delivery-refresh-drive-btn");
+      if (refreshDeliveryBtn) {
+        refreshDeliveryBtn.addEventListener("click", async () => {
+          refreshDeliveryBtn.disabled = true;
+          refreshDeliveryBtn.textContent = "Refreshing...";
+          try {
+            const newCb = Date.now();
+            const res = await fetch(`/api/gdrive-delivery?folderId=${encodeURIComponent(folderId)}&mode=delivery&v=2&fresh=1&cb=${newCb}`);
+            const freshData = await res.json();
+            if (!res.ok) throw new Error(freshData.error || "Unable to refresh Google Drive folder.");
+            clearDeliveryCatalogCacheForFolder(folderId);
+            deliveryCatalogCache[`${folderId}::delivery::${newCb}`] = freshData;
+            if (shoot.isCustom) {
+              shoot.deliveryCacheBust = newCb;
+              shoot.deliveryKnownLooks = (freshData.looks || []).map(lk => ({
+                id: String(lk.id || "").trim().toLowerCase(),
+                title: lk.title || "Look",
+                count: Array.isArray(lk.items) ? lk.items.length : 0,
+                tones: Array.isArray(lk.tones) ? lk.tones.map(t => t.label).filter(Boolean).join(" & ") : ""
+              })).filter(l => Boolean(l.id));
+              shoot.updatedAt = Date.now();
+              await saveCustomShoot(shoot);
+            }
+            renderShootDeliveryPage(container, shoot, "delivery");
+          } catch (err) {
+            refreshDeliveryBtn.disabled = false;
+            refreshDeliveryBtn.innerHTML = "&#8635; Refresh Drive";
+            if (customStatusEl) customStatusEl.textContent = err.message || "Refresh failed";
+          }
         });
       }
 

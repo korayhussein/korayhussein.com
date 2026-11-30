@@ -19626,3 +19626,216 @@ body:has(.portal-shoot-splash) .theme-toggle-btn {
     text-align: center;
   }
 }
+
+/* Look-by-Look Staged Delivery Controls (Shoot Setup) */
+.portal-delivery-mode-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.portal-delivery-mode-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-muted);
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.18s var(--ease);
+}
+
+.portal-delivery-mode-btn:hover {
+  border-color: rgba(223, 196, 155, 0.55);
+  color: var(--text);
+}
+
+.portal-delivery-mode-btn.is-active {
+  background: rgba(223, 196, 155, 0.16);
+  border-color: #dfc49b;
+  color: #dfc49b;
+  font-weight: 600;
+}
+
+.portal-drive-looks-panel {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(223, 196, 155, 0.18);
+}
+
+.portal-drive-looks-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.portal-drive-looks-summary {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #dfc49b;
+}
+
+.portal-drive-looks-bulk-btns {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.portal-drive-looks-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.portal-drive-looks-empty {
+  padding: 12px 14px;
+  border-radius: 8px;
+  border: 1px dashed rgba(255, 255, 255, 0.16);
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+.portal-drive-look-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.03);
+  transition: border-color 0.18s var(--ease), background 0.18s var(--ease);
+}
+
+.portal-drive-look-row.is-live {
+  border-color: rgba(114, 196, 134, 0.42);
+  background: rgba(114, 196, 134, 0.06);
+}
+
+.portal-drive-look-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 200px;
+}
+
+.portal-drive-look-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.portal-drive-look-meta {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.portal-drive-look-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.portal-drive-look-switches {
+  display: inline-flex;
+  border-radius: 999px;
+  padding: 2px;
+  background: rgba(0, 0, 0, 0.3);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.portal-drive-look-toggle {
+  padding: 5px 11px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.16s var(--ease);
+}
+
+.portal-drive-look-toggle:hover {
+  color: var(--text);
+}
+
+.portal-drive-look-toggle.is-live-active {
+  background: #52a467;
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.portal-drive-look-toggle.is-hidden-active {
+  background: rgba(255, 255, 255, 0.14);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.portal-drive-look-email-btn {
+  padding: 6px 11px !important;
+  font-size: 11.5px !important;
+  white-space: nowrap;
+}
+
+.portal-drive-look-email-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+[data-theme="light"] .portal-delivery-mode-btn {
+  border-color: rgba(0, 0, 0, 0.16);
+  background: rgba(0, 0, 0, 0.03);
+}
+
+[data-theme="light"] .portal-delivery-mode-btn.is-active {
+  background: rgba(181, 146, 86, 0.14);
+  border-color: #8d6d38;
+  color: #7c5c28;
+}
+
+[data-theme="light"] .portal-drive-looks-summary {
+  color: #7c5c28;
+}
+
+[data-theme="light"] .portal-drive-look-row {
+  border-color: rgba(0, 0, 0, 0.12);
+  background: rgba(0, 0, 0, 0.02);
+}
+
+[data-theme="light"] .portal-drive-look-row.is-live {
+  border-color: rgba(46, 133, 70, 0.45);
+  background: rgba(46, 133, 70, 0.07);
+}
+
+[data-theme="light"] .portal-drive-look-switches {
+  background: rgba(0, 0, 0, 0.06);
+  border-color: rgba(0, 0, 0, 0.12);
+}
+
+[data-theme="light"] .portal-drive-look-toggle.is-hidden-active {
+  background: rgba(0, 0, 0, 0.12);
+  color: #111111;
+}
+
+@media (max-width: 640px) {
+  .portal-drive-look-controls {
+    width: 100%;
+    justify-content: space-between;
+  }
+}

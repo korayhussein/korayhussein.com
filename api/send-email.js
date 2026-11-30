@@ -100,8 +100,10 @@ async function processEmailDispatch(data) {
     const shootTitle = String(data.shoot_title || "Your Shoot").trim();
     const deliveryUrl = String(data.delivery_url || "https://korayhussein.com/#/client-portal").trim();
     const accessCode = String(data.access_code || "").trim();
+    const emailKicker = String(data.email_kicker || "FINAL RETOUCHED COLLECTION").trim();
     const subject = String(data.subject || "Your Final Images Are Ready — Koray Hussein Photography").trim();
     const emailHeading = String(data.email_heading || "Your images are ready").trim();
+    const ctaLabel = String(data.cta_label || "Open Final Delivery Page →").trim();
     const customMessage = String(data.custom_message || "").trim();
     const footerNote = String(data.footer_note || "This is an auto-generated email. Please email contact@korayhussein.com for any follow ups.").trim();
     const renderedFooter = escapeHtml(footerNote).replace(/([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/g, '<a href="mailto:$1" style="color: #dfc49b; text-decoration: underline;">$1</a>');
@@ -113,7 +115,7 @@ async function processEmailDispatch(data) {
       <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 36px 26px; color: #f5f2ec; background-color: #090909; border: 1px solid #26221b;">
         <div style="border-bottom: 1px solid #2b261d; padding-bottom: 18px; margin-bottom: 26px;">
           <p style="font-size: 11px; letter-spacing: 0.22em; text-transform: uppercase; color: #dfc49b; margin: 0 0 8px 0;">
-            FINAL RETOUCHED COLLECTION
+            ${escapeHtml(emailKicker)}
           </p>
           <h1 style="font-family: Georgia, serif; font-size: 26px; font-weight: 400; letter-spacing: 0.02em; margin: 0; color: #ffffff;">
             ${escapeHtml(emailHeading)}
@@ -129,7 +131,7 @@ async function processEmailDispatch(data) {
 
         <div style="margin: 28px 0;">
           <a href="${escapeHtml(deliveryUrl)}" target="_blank" rel="noopener noreferrer" style="display: inline-block; background-color: #dfc49b; color: #090909; font-size: 12px; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; text-decoration: none; padding: 14px 26px; border-radius: 999px;">
-            Open Final Delivery Page &rarr;
+            ${escapeHtml(ctaLabel)}
           </a>
         </div>
 
