@@ -369,16 +369,34 @@ async function handleProxyImage(req, res, fileId, rawSz, isOriginal) {
   }
   const szMatch = String(rawSz || "w2000").match(/^w(\d{3,4})$/i);
   const clampedW = szMatch ? Math.min(4096, Math.max(400, parseInt(szMatch[1], 10))) : 2000;
-  const upstreamUrl = isOriginal
-    ? `https://drive.usercontent.google.com/download?id=${encodeURIComponent(fileId)}&export=download&confirm=t`
-    : `https://drive.google.com/thumbnail?id=${encodeURIComponent(fileId)}&sz=w${clampedW}`;
+  const downloadUrl = `https://drive.usercontent.google.com/download?id=${encodeURIComponent(fileId)}&export=download&confirm=t`;
+  const thumbUrl = `https://drive.google.com/thumbnail?id=${encodeURIComponent(fileId)}&sz=w${clampedW}`;
+  const fetchHeaders = {
+    "User-Agent": "Mozilla/5.0 (compatible; KorayHusseinGallery/1.0)"
+  };
 
-  const upstream = await fetch(upstreamUrl, {
+  let upstream = await fetch(isOriginal ? downloadUrl : thumbUrl, {
     redirect: "follow",
-    headers: {
-      "User-Agent": "Mozilla/5.0 (compatible; KorayHusseinGallery/1.0)"
-    }
+    headers: fetchHeaders
   });
+  let usedOriginalFallback = false;
+
+  if (!isOriginal && (!upstream.ok || !(upstream.headers.get("content-type") || "").toLowerCase().startsWith("image/"))) {
+    if (upstream.body && upstream.body.cancel) {
+      try { await upstream.body.cancel(); } catch (e) {}
+    }
+    const fallbackUpstream = await fetch(downloadUrl, {
+      redirect: "follow",
+      headers: fetchHeaders
+    });
+    if (fallbackUpstream.ok && (fallbackUpstream.headers.get("content-type") || "").toLowerCase().startsWith("image/")) {
+      upstream = fallbackUpstream;
+      usedOriginalFallback = true;
+    } else {
+      upstream = fallbackUpstream;
+    }
+  }
+
   if (!upstream.ok) {
     return sendJson(res, upstream.status, { error: "Failed to fetch image from Google Drive" });
   }
@@ -388,7 +406,7 @@ async function handleProxyImage(req, res, fileId, rawSz, isOriginal) {
   const contentDisposition = upstream.headers.get("content-disposition");
   const cacheControl = isOriginal
     ? "private, max-age=3600, no-transform"
-    : "public, max-age=86400, s-maxage=86400";
+    : (usedOriginalFallback ? "public, max-age=86400" : "public, max-age=86400, s-maxage=86400");
 
   const responseHeaders = {
     "Content-Type": contentType,
