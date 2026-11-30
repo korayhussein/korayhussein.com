@@ -234,6 +234,74 @@
     });
   }
 
+  function getShootDeliveryLookNames(shoot) {
+    const out = {};
+    if (shoot && shoot.deliveryLookNames && typeof shoot.deliveryLookNames === "object") {
+      Object.entries(shoot.deliveryLookNames).forEach(([k, v]) => {
+        const cleanKey = String(k || "").trim().toLowerCase();
+        const cleanVal = String(v || "").trim();
+        if (cleanKey && cleanVal) out[cleanKey] = cleanVal;
+      });
+    }
+    if (shoot && shoot.id && typeof localStorage !== "undefined") {
+      try {
+        const raw = localStorage.getItem(`kh_delivery_custom_${shoot.id}`);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && parsed.deliveryLookNames && typeof parsed.deliveryLookNames === "object") {
+            Object.entries(parsed.deliveryLookNames).forEach(([k, v]) => {
+              const cleanKey = String(k || "").trim().toLowerCase();
+              const cleanVal = String(v || "").trim();
+              if (cleanKey) {
+                if (cleanVal) out[cleanKey] = cleanVal;
+                else delete out[cleanKey];
+              }
+            });
+          }
+        }
+      } catch (e) {}
+    }
+    return out;
+  }
+
+  function applyDeliveryLookNameOverrides(catalogObj, lookNamesMap, isDigitalsMode) {
+    if (!catalogObj || isDigitalsMode) return catalogObj;
+    const overrides = (lookNamesMap && typeof lookNamesMap === "object") ? lookNamesMap : {};
+    const looks = (catalogObj.looks || []).map(look => {
+      const rawTitle = look.rawTitle || look.title || "Look";
+      const lookKey = String(look.id || "").trim().toLowerCase();
+      const customVal = typeof overrides[lookKey] === "string" ? overrides[lookKey].trim() : "";
+      const displayTitle = customVal || rawTitle;
+      const items = (look.items || []).map(it => ({
+        ...it,
+        rawLookTitle: it.rawLookTitle || it.lookTitle || rawTitle,
+        lookTitle: displayTitle
+      }));
+      return {
+        ...look,
+        rawTitle,
+        title: displayTitle,
+        items
+      };
+    });
+    const grids = (catalogObj.grids || []).map(g => {
+      const rawLookTitle = g.rawLookTitle || g.lookTitle || "";
+      const gk = String(g.lookKey || "").trim().toLowerCase();
+      const customVal = typeof overrides[gk] === "string" ? overrides[gk].trim() : "";
+      const displayLookTitle = customVal || rawLookTitle;
+      return {
+        ...g,
+        rawLookTitle,
+        lookTitle: displayLookTitle
+      };
+    });
+    return {
+      ...catalogObj,
+      looks,
+      grids
+    };
+  }
+
   function hasShootDigitals(shoot) {
     return Boolean(shoot && (shoot.digitalsFolderId || extractDriveFolderId(shoot.digitalsDriveUrl || "")));
   }
@@ -4721,6 +4789,7 @@
       deliveryKnownLooks: (existingShoot && Array.isArray(existingShoot.deliveryKnownLooks)) ? [...existingShoot.deliveryKnownLooks] : [],
       deliveryCacheBust: (existingShoot && existingShoot.deliveryCacheBust) || 0,
       deliveryLookEmailLog: (existingShoot && existingShoot.deliveryLookEmailLog && typeof existingShoot.deliveryLookEmailLog === "object") ? { ...existingShoot.deliveryLookEmailLog } : {},
+      deliveryLookNames: existingShoot ? getShootDeliveryLookNames(existingShoot) : {},
       clientNotifyEmail: (existingShoot && existingShoot.clientNotifyEmail) || (editShootId ? loadClientNotifyEmail(editShootId) : "") || "",
       sendDeliveryEmailOnSave: !(existingShoot && (existingShoot.deliveryEmailSentAt || existingShoot.deliveryLookMode === "staged")),
       ...(() => {
@@ -4756,11 +4825,16 @@
       }
       const liveSet = new Set((builderState.deliveryLiveLooks || []).map(id => String(id || "").trim().toLowerCase()));
       const emailLog = builderState.deliveryLookEmailLog || {};
+      const lookNamesMap = builderState.deliveryLookNames || {};
       return known.map(lk => {
         const lookId = String(lk.id || "").trim().toLowerCase();
+        const isGridsRow = lookId === "__grids__";
         const isLive = liveSet.has(lookId);
         const sentTs = emailLog[lookId];
         const sentNote = sentTs ? ` &middot; Emailed ${new Date(sentTs).toLocaleDateString()} &#10003;` : "";
+        const customName = (!isGridsRow && typeof lookNamesMap[lookId] === "string") ? lookNamesMap[lookId].trim() : "";
+        const displayTitle = customName || lk.title;
+        const isRenamed = Boolean(!isGridsRow && customName && customName !== lk.title);
         const metaParts = [
           typeof lk.count === "number" ? `${lk.count} ${lk.count === 1 ? "image" : "images"}` : "",
           lk.tones ? lk.tones : ""
@@ -4768,18 +4842,41 @@
         return `
           <div class="portal-drive-look-row ${isLive ? "is-live" : "is-hidden"}" data-drive-look-row="${escapeHtml(lookId)}">
             <div class="portal-drive-look-info">
-              <span class="portal-drive-look-title">${escapeHtml(lk.title)}</span>
-              <span class="portal-drive-look-meta">${metaParts}${sentNote}</span>
+              ${isGridsRow ? `
+                <span class="portal-drive-look-title">${escapeHtml(lk.title)}</span>
+              ` : `
+                <input type="text" class="portal-form-input portal-drive-look-rename-input" data-builder-look-name-id="${escapeHtml(lookId)}" value="${escapeHtml(displayTitle)}" placeholder="${escapeHtml(lk.title)}" aria-label="Custom display name for ${escapeHtml(lk.title)}">
+              `}
+              <span class="portal-drive-look-meta">${metaParts}<span data-builder-look-folder-hint="${escapeHtml(lookId)}" style="${isRenamed ? "" : "display: none;"}"> &middot; Folder: ${escapeHtml(lk.title)}</span>${sentNote}</span>
             </div>
             <div class="portal-drive-look-controls">
-              <div class="portal-drive-look-switches" role="group" aria-label="Visibility for ${escapeHtml(lk.title)}">
+              <div class="portal-drive-look-switches" role="group" aria-label="Visibility for ${escapeHtml(displayTitle)}">
                 <button type="button" class="portal-drive-look-toggle ${isLive ? "is-live-active" : ""}" data-drive-look-set="live" data-drive-look-id="${escapeHtml(lookId)}">${isLive ? "&#10003; Live" : "Live"}</button>
                 <button type="button" class="portal-drive-look-toggle ${!isLive ? "is-hidden-active" : ""}" data-drive-look-set="hidden" data-drive-look-id="${escapeHtml(lookId)}">${!isLive ? "&#10003; Hidden" : "Hidden"}</button>
               </div>
-              <button type="button" class="portal-btn-secondary portal-drive-look-email-btn" data-email-look-id="${escapeHtml(lookId)}" data-email-look-title="${escapeHtml(lk.title)}" ${!isLive ? 'disabled title="Switch this look to Live first"' : ""}>
+              <button type="button" class="portal-btn-secondary portal-drive-look-email-btn" data-email-look-id="${escapeHtml(lookId)}" data-email-look-title="${escapeHtml(displayTitle)}" ${!isLive ? 'disabled title="Switch this look to Live first"' : ""}>
                 &#9993; ${sentTs ? "Resend &ldquo;Look Ready&rdquo;" : "Email &ldquo;Look Ready&rdquo;"}
               </button>
             </div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    function renderBuilderAllModeLookNamesHtml() {
+      const realLooks = (builderState.deliveryKnownLooks || []).filter(lk => String(lk.id || "").trim().toLowerCase() !== "__grids__");
+      if (!realLooks.length) {
+        const hasUrl = Boolean(extractDriveFolderId(builderState.deliveryDriveUrl || ""));
+        return `<p class="portal-form-help" style="margin: 0;">${hasUrl ? "Click &ldquo;Refresh from Google Drive&rdquo; above to load look folders." : "Paste your Google Drive Final Delivery folder link above to rename looks."}</p>`;
+      }
+      const lookNamesMap = builderState.deliveryLookNames || {};
+      return realLooks.map(lk => {
+        const lookId = String(lk.id || "").trim().toLowerCase();
+        const customName = typeof lookNamesMap[lookId] === "string" ? lookNamesMap[lookId].trim() : "";
+        return `
+          <div class="portal-drive-all-rename-row">
+            <label class="portal-form-label" style="font-size: 11px; margin-bottom: 4px;">Folder: ${escapeHtml(lk.title)}</label>
+            <input type="text" class="portal-form-input portal-drive-look-rename-input" data-builder-look-name-id="${escapeHtml(lookId)}" value="${escapeHtml(customName || lk.title)}" placeholder="${escapeHtml(lk.title)}">
           </div>
         `;
       }).join("");
@@ -4935,6 +5032,12 @@
                 <div class="portal-form-group" style="margin-bottom: 12px;">
                   <label class="portal-form-label" for="builder-delivery-heading">Delivery Page Heading (Replaces &ldquo;Final Collection&rdquo;)</label>
                   <input type="text" id="builder-delivery-heading" class="portal-form-input" placeholder="final collection (or client name / custom title)" value="${escapeHtml(builderState.deliveryHeading || "")}">
+                  <details id="builder-rename-delivery-looks-details" style="margin-top: 10px; padding: 10px 12px; border-radius: 8px; border: 1px solid rgba(223, 196, 155, 0.2); background: rgba(0, 0, 0, 0.14); display: ${builderState.deliveryLookMode === "staged" ? "none" : "block"};">
+                    <summary style="cursor: pointer; font-size: 12px; font-weight: 500; letter-spacing: 0.05em; color: #dfc49b;">&#9998; Rename Delivery Looks (Optional)</summary>
+                    <div id="builder-all-mode-look-names-list" style="margin-top: 10px; display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px;">
+                      ${renderBuilderAllModeLookNamesHtml()}
+                    </div>
+                  </details>
                 </div>
                 <div class="portal-form-group" id="builder-delivery-hero-wrap" style="margin-bottom: 12px;">
                   <label class="portal-form-label">Top Split-Hero Image (Optional)</label>
@@ -5476,10 +5579,13 @@
       const driveLooksSummaryEl = container.querySelector("#builder-drive-looks-summary");
       const driveLooksStatusEl = container.querySelector("#builder-drive-looks-status");
       const driveModeHelpEl = container.querySelector("#builder-delivery-look-mode-help");
+      const renameAllDetailsEl = container.querySelector("#builder-rename-delivery-looks-details");
+      const renameAllListEl = container.querySelector("#builder-all-mode-look-names-list");
 
       function updateBuilderDriveLooksUI() {
         if (driveLooksListEl) driveLooksListEl.innerHTML = renderBuilderDriveLooksListHtml();
         if (driveLooksSummaryEl) driveLooksSummaryEl.textContent = getBuilderDriveLooksSummaryText();
+        if (renameAllListEl) renameAllListEl.innerHTML = renderBuilderAllModeLookNamesHtml();
       }
 
       async function scanDriveCatalog(forceFresh = false) {
@@ -5625,6 +5731,9 @@
           if (driveLooksPanel) {
             driveLooksPanel.style.display = chosenMode === "staged" ? "block" : "none";
           }
+          if (renameAllDetailsEl) {
+            renameAllDetailsEl.style.display = chosenMode === "staged" ? "none" : "block";
+          }
           if (driveModeHelpEl) {
             driveModeHelpEl.textContent = chosenMode === "staged"
               ? "New look folders dropped into Google Drive stay Hidden until you switch them to Live below. Unfinished looks are completely hidden from the client."
@@ -5640,6 +5749,44 @@
           }
         });
       });
+
+      container._khOnBuilderLookRenameInput = (e) => {
+        const renameInp = e.target.closest("[data-builder-look-name-id]");
+        if (!renameInp) return;
+        const lookId = String(renameInp.dataset.builderLookNameId || "").trim().toLowerCase();
+        if (!lookId) return;
+        const knownObj = (builderState.deliveryKnownLooks || []).find(l => String(l.id || "").trim().toLowerCase() === lookId);
+        const rawTitle = (knownObj && knownObj.title) || "";
+        const val = renameInp.value.trim();
+        if (!builderState.deliveryLookNames) builderState.deliveryLookNames = {};
+        if (val && val !== rawTitle) builderState.deliveryLookNames[lookId] = val;
+        else delete builderState.deliveryLookNames[lookId];
+        const resolved = builderState.deliveryLookNames[lookId] || rawTitle;
+        container.querySelectorAll("[data-builder-look-name-id]").forEach(other => {
+          if (other !== renameInp && String(other.dataset.builderLookNameId || "").trim().toLowerCase() === lookId) {
+            other.value = resolved;
+          }
+        });
+        container.querySelectorAll("[data-email-look-id]").forEach(btn => {
+          if (String(btn.dataset.emailLookId || "").trim().toLowerCase() === lookId) {
+            btn.dataset.emailLookTitle = resolved;
+          }
+        });
+        container.querySelectorAll("[data-builder-look-folder-hint]").forEach(el => {
+          if (String(el.dataset.builderLookFolderHint || "").trim().toLowerCase() === lookId) {
+            el.style.display = (resolved && resolved !== rawTitle) ? "inline" : "none";
+          }
+        });
+      };
+
+      if (!container._khBuilderRenameBound) {
+        container._khBuilderRenameBound = true;
+        container.addEventListener("input", (e) => {
+          if (typeof container._khOnBuilderLookRenameInput === "function") {
+            container._khOnBuilderLookRenameInput(e);
+          }
+        });
+      }
 
       if (driveLooksPanel) {
         driveLooksPanel.addEventListener("click", async (e) => {
@@ -5708,6 +5855,7 @@
             existingShoot.deliveryLookMode = builderState.deliveryLookMode === "staged" ? "staged" : "all";
             existingShoot.deliveryLiveLooks = [...new Set((builderState.deliveryLiveLooks || []).map(id => String(id || "").trim().toLowerCase()).filter(Boolean))];
             existingShoot.deliveryKnownLooks = [...(builderState.deliveryKnownLooks || [])];
+            existingShoot.deliveryLookNames = { ...(builderState.deliveryLookNames || {}) };
             existingShoot.deliveryCacheBust = builderState.deliveryCacheBust;
             existingShoot.clientNotifyEmail = emailTarget;
             existingShoot.deliveryEmailFooter = (builderState.deliveryEmailFooter || "").trim();
@@ -6735,6 +6883,7 @@
         deliveryLookMode: builderState.deliveryLookMode === "staged" ? "staged" : "all",
         deliveryLiveLooks: [...new Set((builderState.deliveryLiveLooks || []).map(id => String(id || "").trim().toLowerCase()).filter(Boolean))],
         deliveryKnownLooks: Array.isArray(builderState.deliveryKnownLooks) ? builderState.deliveryKnownLooks : [],
+        deliveryLookNames: (builderState.deliveryLookNames && typeof builderState.deliveryLookNames === "object") ? { ...builderState.deliveryLookNames } : {},
         deliveryCacheBust: deliveryFolderId ? Date.now() : (builderState.deliveryCacheBust || 0),
         deliveryLookEmailLog: (builderState.deliveryLookEmailLog && typeof builderState.deliveryLookEmailLog === "object") ? builderState.deliveryLookEmailLog : {},
         clientNotifyEmail: (builderState.clientNotifyEmail || "").trim(),
@@ -9891,6 +10040,12 @@
     let customHeroFileId = isDigitalsMode
       ? (savedCustom.digitalsHeroFileId !== undefined ? savedCustom.digitalsHeroFileId : (shoot.digitalsHeroFileId || ""))
       : (savedCustom.deliveryHeroFileId !== undefined ? savedCustom.deliveryHeroFileId : (shoot.deliveryHeroFileId || ""));
+    const customLookNames = isDigitalsMode ? {} : getShootDeliveryLookNames(shoot);
+    if (!isDigitalsMode && catalog) {
+      const renamedCatalog = applyDeliveryLookNameOverrides(catalog, customLookNames, false);
+      catalog.looks = renamedCatalog.looks;
+      catalog.grids = renamedCatalog.grids;
+    }
 
     let cloudSyncTimer = null;
     function persistDeliveryCustomization() {
@@ -9898,7 +10053,7 @@
         localStorage.setItem(customStorageKey, JSON.stringify(
           isDigitalsMode
             ? { digitalsHeading: customHeading, digitalsHeroFileId: customHeroFileId }
-            : { deliveryHeading: customHeading, deliveryHeroFileId: customHeroFileId }
+            : { deliveryHeading: customHeading, deliveryHeroFileId: customHeroFileId, deliveryLookNames: customLookNames }
         ));
       } catch (e) {}
       if (shoot.isCustom) {
@@ -9911,6 +10066,7 @@
         } else {
           shoot.deliveryHeading = customHeading.trim();
           shoot.deliveryHeroFileId = customHeroFileId.trim();
+          shoot.deliveryLookNames = { ...customLookNames };
         }
         saveCustomShoot(shoot);
         clearTimeout(cloudSyncTimer);
@@ -9931,6 +10087,7 @@
             allFileIds: Object.values(item.versions || {}).map(ver => ver && ver.fileId).filter(Boolean),
             previewUrl: v.previewUrl,
             fullPreviewUrl: v.fullPreviewUrl,
+            lookId: look.id,
             lookTitle: look.title,
             title: item.title,
             toneLabel: v.toneLabel
@@ -10231,11 +10388,24 @@
           `;
         }
       } else {
+        const canInlineRenameLook = (isPhotographer || shoot.id === "test-delivery") && !isDigitalsMode;
+        const rawLookTitle = look.rawTitle || look.title;
+        const isLookRenamed = look.title !== rawLookTitle;
         sectionHeaderHtml = `
           <div class="portal-delivery-section-header">
             <div class="portal-delivery-section-meta-col">
-              ${isDigitalsMode ? "" : `<span class="portal-delivery-section-kicker">LOOK ${formatDeliveryLookNum(look, lIdx)}</span>`}
-              <h2 class="portal-delivery-section-title">${escapeHtml(look.title)}</h2>
+              ${isDigitalsMode ? "" : `<span class="portal-delivery-section-kicker" data-look-kicker-id="${escapeHtml(look.id)}">LOOK ${formatDeliveryLookNum(look, lIdx)}</span>`}
+              <div class="portal-delivery-title-row">
+                <h2 class="portal-delivery-section-title" data-look-heading-id="${escapeHtml(look.id)}">${escapeHtml(look.title)}</h2>
+                ${canInlineRenameLook ? `<button type="button" class="portal-delivery-inline-rename-btn" data-toggle-inline-look-rename="${escapeHtml(look.id)}" title="Rename this look">&#9998; Rename</button>` : ""}
+              </div>
+              ${canInlineRenameLook ? `
+                <div class="portal-delivery-inline-rename-bar" data-inline-look-rename-bar="${escapeHtml(look.id)}" style="display: none;">
+                  <input type="text" class="portal-delivery-customizer-input" data-delivery-look-name-input="${escapeHtml(look.id)}" data-source="inline" value="${escapeHtml(look.title)}" placeholder="${escapeHtml(rawLookTitle)}" aria-label="Rename ${escapeHtml(rawLookTitle)}">
+                  <button type="button" class="portal-delivery-mini-btn is-gold-outline" data-close-inline-look-rename="${escapeHtml(look.id)}">Done</button>
+                  <button type="button" class="portal-delivery-mini-btn portal-delivery-look-reset-btn" data-reset-look-name="${escapeHtml(look.id)}" style="${isLookRenamed ? "" : "display: none;"}">Reset</button>
+                </div>
+              ` : ""}
               <span class="portal-delivery-section-meta">${visibleItems.length} ${visibleItems.length === 1 ? (isDigitalsMode ? "Digital" : "Portrait") : (isDigitalsMode ? "Digitals" : "Portraits")}${activeToneObj ? ` &middot; ${escapeHtml(activeToneObj.label)}` : ""}</span>
               ${hasMultiTones ? `
                 <div class="portal-delivery-look-tones" role="group" aria-label="${escapeHtml(look.title)} tone versions">
@@ -10308,6 +10478,7 @@
               </div>
               <div class="portal-delivery-customizer-actions">
                 <button type="button" class="portal-delivery-mini-btn is-gold-outline" id="delivery-toggle-hero-picker-btn">Pick Top Image &darr;</button>
+                ${(!isDigitalsMode && catalog.looks.length > 0) ? `<button type="button" class="portal-delivery-mini-btn is-gold-outline" id="delivery-toggle-look-names-btn">&#9998; Edit Look Names &darr;</button>` : ""}
                 ${(!isDigitalsMode && shoot.isCustom) ? `
                   <button type="button" class="portal-delivery-mini-btn" id="delivery-manage-looks-btn">&#9998; Manage Live Looks${isStagedDelivery ? ` (${(catalog.looks || []).length}/${(rawCatalog.looks || []).length} Live)` : ""}</button>
                   <button type="button" class="portal-delivery-mini-btn" id="delivery-refresh-drive-btn">&#8635; Refresh Drive</button>
@@ -10315,11 +10486,28 @@
                 <span class="portal-delivery-customizer-status" id="delivery-custom-status"></span>
               </div>
             </div>
+            ${(!isDigitalsMode && catalog.looks.length > 0) ? `
+              <div class="portal-delivery-look-names-drawer" id="delivery-look-names-drawer" style="display: none;">
+                ${catalog.looks.map((lk, idx) => {
+                  const rawT = lk.rawTitle || lk.title;
+                  const isRenamed = lk.title !== rawT;
+                  return `
+                    <div class="portal-delivery-look-name-field">
+                      <div class="portal-delivery-look-name-label-row">
+                        <label class="portal-delivery-customizer-label">Look ${formatDeliveryLookNum(lk, idx)} <span class="portal-delivery-look-folder-hint">(Folder: ${escapeHtml(rawT)})</span></label>
+                        <button type="button" class="portal-delivery-look-reset-btn" data-reset-look-name="${escapeHtml(lk.id)}" style="${isRenamed ? "" : "display: none;"}">Reset</button>
+                      </div>
+                      <input type="text" class="portal-delivery-customizer-input" data-delivery-look-name-input="${escapeHtml(lk.id)}" data-source="drawer" value="${escapeHtml(lk.title)}" placeholder="${escapeHtml(rawT)}" aria-label="Custom name for ${escapeHtml(rawT)}">
+                    </div>
+                  `;
+                }).join("")}
+              </div>
+            ` : ""}
             <div class="portal-delivery-hero-picker-drawer" id="delivery-hero-picker-drawer" style="display: none;">
               ${heroCandidates.map(c => {
                 const pickerLabel = (isDigitalsMode && catalog.looks.length <= 1) ? c.title : `${c.lookTitle} · ${c.title}`;
                 return `
-                  <button type="button" class="portal-builder-hero-option ${(heroItem && heroItem.fileId === c.fileId) ? "is-selected" : ""}" data-set-hero-file-id="${escapeHtml(c.fileId)}" title="${escapeHtml(pickerLabel)}">
+                  <button type="button" class="portal-builder-hero-option ${(heroItem && heroItem.fileId === c.fileId) ? "is-selected" : ""}" data-set-hero-file-id="${escapeHtml(c.fileId)}" data-hero-look-id="${escapeHtml(c.lookId || "")}" title="${escapeHtml(pickerLabel)}">
                     <img src="${escapeHtml(c.previewUrl)}" alt="${escapeHtml(c.title)}" loading="lazy">
                     <span>${escapeHtml(pickerLabel)}</span>
                   </button>
@@ -10369,7 +10557,7 @@
           <div class="portal-delivery-filter-bar">
             <div class="portal-delivery-jump-pills">
               ${catalog.looks.map((l, idx) => `
-                <a href="#delivery-look-${l.id}" class="portal-delivery-jump-pill" data-target="delivery-look-${l.id}">
+                <a href="#delivery-look-${l.id}" class="portal-delivery-jump-pill" data-target="delivery-look-${l.id}" data-look-jump-id="${escapeHtml(l.id)}">
                   ${isDigitalsMode ? escapeHtml(l.title) : `${formatDeliveryLookNum(l, idx)} &middot; ${escapeHtml(l.title)}`}
                 </a>
               `).join("")}
@@ -10412,14 +10600,14 @@
                 const gv = g.versions[curToneKey] || g.versions[Object.keys(g.versions)[0]];
                 const gDlUrl = resolveOriginalUrl(gv);
                 return `
-                  <article class="portal-delivery-card is-grid-card" data-grid-id="${escapeHtml(g.id)}">
+                  <article class="portal-delivery-card is-grid-card" data-grid-id="${escapeHtml(g.id)}" data-grid-look-key="${escapeHtml(String(g.lookKey || "").trim().toLowerCase())}">
                     <div class="portal-delivery-img-wrap is-grid-wrap" data-kind="grid" data-grid-id="${escapeHtml(g.id)}">
                       <img src="${gv.previewUrl}" alt="${escapeHtml(g.lookTitle)} · ${escapeHtml(g.filename)}" class="portal-delivery-img" loading="lazy" decoding="async">
                       <span class="portal-delivery-grid-badge">${escapeHtml(g.lookTitle)}</span>
                     </div>
                     <div class="portal-delivery-card-footer">
                       <div class="portal-delivery-card-top">
-                        <span class="portal-delivery-card-fn">${escapeHtml(g.lookTitle)} &middot; ${escapeHtml(g.title)}</span>
+                        <span class="portal-delivery-card-fn" data-grid-fn-label="${escapeHtml(g.title)}">${escapeHtml(g.lookTitle)} &middot; ${escapeHtml(g.title)}</span>
                         <button type="button" class="portal-delivery-fullres-link" data-card-save="1" data-file-id="${gv.fileId}" data-original-url="${escapeHtml(gDlUrl)}" data-filename="${escapeHtml(g.filename)}" data-tone="${escapeHtml(gv.toneLabel)}" data-look="${escapeHtml(g.lookTitle)}" title="Save Grid to Camera Roll / Download" aria-label="Download grid">Save &darr;</button>
                       </div>
                       ${g.toneKeys.length > 1 ? `
@@ -10459,9 +10647,105 @@
       const customStatusEl = contentRoot.querySelector("#delivery-custom-status");
       const heroPickerBtn = contentRoot.querySelector("#delivery-toggle-hero-picker-btn");
       const heroPickerDrawer = contentRoot.querySelector("#delivery-hero-picker-drawer");
+      const lookNamesToggleBtn = contentRoot.querySelector("#delivery-toggle-look-names-btn");
+      const lookNamesDrawer = contentRoot.querySelector("#delivery-look-names-drawer");
       const heroImgEl = contentRoot.querySelector("#delivery-hero-img");
       const heroCaptionEl = contentRoot.querySelector("#delivery-hero-caption");
       const heroMediaTrigger = contentRoot.querySelector("#delivery-hero-media-trigger");
+
+      function updateLookNameInPlace(lookId, rawNewValue) {
+        const key = String(lookId || "").trim().toLowerCase();
+        if (!key || !catalog || !Array.isArray(catalog.looks)) return;
+        const lIdx = catalog.looks.findIndex(l => String(l.id || "").trim().toLowerCase() === key);
+        if (lIdx === -1) return;
+
+        const look = catalog.looks[lIdx];
+        const rawTitle = look.rawTitle || look.title || "Look";
+        const oldTitle = look.title;
+        const cleanVal = String(rawNewValue || "").trim();
+        if (cleanVal && cleanVal !== rawTitle) {
+          customLookNames[key] = cleanVal;
+        } else {
+          delete customLookNames[key];
+        }
+        const resolvedTitle = customLookNames[key] || rawTitle;
+        const isRenamed = resolvedTitle !== rawTitle;
+
+        look.title = resolvedTitle;
+        (look.items || []).forEach(it => {
+          const oldCardKey = `${it.filename}::${oldTitle}`;
+          const newCardKey = `${it.filename}::${resolvedTitle}`;
+          if (oldCardKey !== newCardKey && cardToneOverrides[oldCardKey]) {
+            cardToneOverrides[newCardKey] = cardToneOverrides[oldCardKey];
+            delete cardToneOverrides[oldCardKey];
+          }
+          it.lookTitle = resolvedTitle;
+        });
+        (catalog.grids || []).forEach(g => {
+          if (String(g.lookKey || "").trim().toLowerCase() === key) {
+            g.lookTitle = resolvedTitle;
+          }
+        });
+        heroCandidates.forEach(c => {
+          if (String(c.lookId || "").trim().toLowerCase() === key) {
+            c.lookTitle = resolvedTitle;
+          }
+        });
+
+        const kickerNum = formatDeliveryLookNum(look, lIdx);
+        contentRoot.querySelectorAll("[data-look-heading-id]").forEach(el => {
+          if (el.dataset.lookHeadingId === look.id) el.textContent = resolvedTitle;
+        });
+        contentRoot.querySelectorAll("[data-look-kicker-id]").forEach(el => {
+          if (el.dataset.lookKickerId === look.id) el.textContent = `LOOK ${kickerNum}`;
+        });
+        contentRoot.querySelectorAll("[data-look-jump-id]").forEach(el => {
+          if (el.dataset.lookJumpId === look.id) {
+            el.textContent = isDigitalsMode ? resolvedTitle : `${kickerNum} \u00b7 ${resolvedTitle}`;
+          }
+        });
+        const secEl = Array.from(contentRoot.querySelectorAll("[data-look-section-id]"))
+          .find(el => el.dataset.lookSectionId === look.id);
+        if (secEl) {
+          secEl.querySelectorAll("[data-card-save]").forEach(btn => {
+            btn.dataset.look = resolvedTitle;
+          });
+        }
+        contentRoot.querySelectorAll("[data-grid-look-key]").forEach(cardEl => {
+          if (cardEl.dataset.gridLookKey !== key) return;
+          const badge = cardEl.querySelector(".portal-delivery-grid-badge");
+          if (badge) badge.textContent = resolvedTitle;
+          const fnEl = cardEl.querySelector("[data-grid-fn-label]");
+          if (fnEl) fnEl.textContent = `${resolvedTitle} \u00b7 ${fnEl.dataset.gridFnLabel || ""}`;
+          const saveBtn = cardEl.querySelector("[data-card-save]");
+          if (saveBtn) saveBtn.dataset.look = resolvedTitle;
+        });
+        contentRoot.querySelectorAll("[data-hero-look-id]").forEach(btnEl => {
+          if (String(btnEl.dataset.heroLookId || "").trim().toLowerCase() !== key) return;
+          const spanEl = btnEl.querySelector("span");
+          const itemTitle = (spanEl && spanEl.textContent.includes(" · ")) ? spanEl.textContent.split(" · ").slice(1).join(" · ") : "";
+          const labelTxt = itemTitle ? `${resolvedTitle} · ${itemTitle}` : resolvedTitle;
+          btnEl.title = labelTxt;
+          if (spanEl) spanEl.textContent = labelTxt;
+        });
+        const activeHero = resolveHeroPortrait();
+        if (heroCaptionEl && activeHero && String(activeHero.lookId || "").trim().toLowerCase() === key) {
+          heroCaptionEl.textContent = `${resolvedTitle} · ${activeHero.title}`;
+        }
+        contentRoot.querySelectorAll("[data-delivery-look-name-input]").forEach(inp => {
+          if (inp.dataset.deliveryLookNameInput !== look.id) return;
+          if (typeof document !== "undefined" && document.activeElement === inp) return;
+          inp.value = resolvedTitle;
+        });
+        contentRoot.querySelectorAll("[data-reset-look-name]").forEach(btn => {
+          if (btn.dataset.resetLookName === look.id) {
+            btn.style.display = isRenamed ? "" : "none";
+          }
+        });
+
+        persistDeliveryCustomization();
+        if (customStatusEl) customStatusEl.textContent = "Look name saved ✓";
+      }
 
       if (customHeadingInput && mainHeadingEl) {
         customHeadingInput.addEventListener("input", () => {
@@ -10471,6 +10755,29 @@
           if (customStatusEl) customStatusEl.textContent = "Saved ✓";
         });
       }
+
+      if (lookNamesToggleBtn && lookNamesDrawer) {
+        lookNamesToggleBtn.addEventListener("click", () => {
+          const isOpen = lookNamesDrawer.style.display !== "none";
+          lookNamesDrawer.style.display = isOpen ? "none" : "grid";
+          lookNamesToggleBtn.innerHTML = isOpen ? "&#9998; Edit Look Names &darr;" : "Close Look Names &uarr;";
+        });
+      }
+
+      contentRoot.addEventListener("input", (e) => {
+        const renameInput = e.target.closest("[data-delivery-look-name-input]");
+        if (!renameInput) return;
+        updateLookNameInPlace(renameInput.dataset.deliveryLookNameInput, renameInput.value);
+      });
+
+      contentRoot.addEventListener("keydown", (e) => {
+        if (e.key !== "Enter" && e.key !== "Escape") return;
+        const renameInput = e.target.closest("[data-delivery-look-name-input][data-source=\"inline\"]");
+        if (!renameInput) return;
+        e.preventDefault();
+        const bar = renameInput.closest("[data-inline-look-rename-bar]");
+        if (bar) bar.style.display = "none";
+      });
 
       if (heroPickerBtn && heroPickerDrawer) {
         heroPickerBtn.addEventListener("click", () => {
@@ -10595,8 +10902,40 @@
         });
       }
 
-      // Delegated Click Handling for In-Place Look Tones, Look ZIP/Save, Card Tones, Card Save & Lightbox
+      // Delegated Click Handling for In-Place Look Tones, Look Rename, Look ZIP/Save, Card Tones, Card Save & Lightbox
       contentRoot.addEventListener("click", (e) => {
+        const inlineRenameToggle = e.target.closest("[data-toggle-inline-look-rename]");
+        if (inlineRenameToggle) {
+          const lookId = inlineRenameToggle.dataset.toggleInlineLookRename;
+          const bar = Array.from(contentRoot.querySelectorAll("[data-inline-look-rename-bar]"))
+            .find(el => el.dataset.inlineLookRenameBar === lookId);
+          if (bar) {
+            const isOpen = bar.style.display !== "none";
+            bar.style.display = isOpen ? "none" : "flex";
+            if (!isOpen) {
+              const inp = bar.querySelector("[data-delivery-look-name-input]");
+              if (inp && typeof inp.focus === "function") inp.focus();
+            }
+          }
+          return;
+        }
+
+        const inlineRenameClose = e.target.closest("[data-close-inline-look-rename]");
+        if (inlineRenameClose) {
+          const lookId = inlineRenameClose.dataset.closeInlineLookRename;
+          const bar = Array.from(contentRoot.querySelectorAll("[data-inline-look-rename-bar]"))
+            .find(el => el.dataset.inlineLookRenameBar === lookId);
+          if (bar) bar.style.display = "none";
+          return;
+        }
+
+        const resetLookBtn = e.target.closest("[data-reset-look-name]");
+        if (resetLookBtn) {
+          const lookId = resetLookBtn.dataset.resetLookName;
+          updateLookNameInPlace(lookId, "");
+          return;
+        }
+
         const lookToneBtn = e.target.closest("[data-look-tone-filter]");
         if (lookToneBtn) {
           const lookId = lookToneBtn.dataset.lookToneFilter;
