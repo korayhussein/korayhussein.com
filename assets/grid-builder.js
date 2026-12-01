@@ -8,9 +8,13 @@
 (function (root) {
   "use strict";
 
-  const EXPORT_W = 1080;
-  const EXPORT_H = 1440;
-  const BORDER_PX = 8;
+  const FORMATS = {
+    post: { id: "post", label: "Post", ratioText: "3:4", w: 1080, h: 1440, gap: 8 },
+    story: { id: "story", label: "Story", ratioText: "9:16", w: 1080, h: 1920, gap: 8 }
+  };
+  const EXPORT_W = FORMATS.post.w;
+  const EXPORT_H = FORMATS.post.h;
+  const BORDER_PX = FORMATS.post.gap;
   const MAX_ZOOM = 3.5;
 
   function clamp(val, min, max) {
@@ -181,6 +185,7 @@
   }
 
   const mathExports = {
+    FORMATS,
     EXPORT_W,
     EXPORT_H,
     BORDER_PX,
@@ -288,6 +293,7 @@
     }
 
     const canNativeShare = supportsNativePhotoShare();
+    let activeFormatId = "post";
     let activeTemplateId = "2x2";
     let selectedCellIndex = 0;
     let activeLookFilter = "all";
@@ -295,7 +301,11 @@
     let isExporting = false;
     let statusMessage = "";
 
-    // Slot state stored up to 16 cells (for 4x4), preserved when switching templates
+    function getActiveFormat() {
+      return FORMATS[activeFormatId] || FORMATS.post;
+    }
+
+    // Slot state stored up to 16 cells (for 4x4), preserved when switching templates or formats
     const slotStates = Array.from({ length: 16 }, () => null);
     // Track natural dimensions keyed by image URL so preview & canvas layout stay in sync
     const naturalSizeCache = new Map();
@@ -304,17 +314,18 @@
     modal.className = "kh-gb-overlay";
     modal.setAttribute("role", "dialog");
     modal.setAttribute("aria-modal", "true");
-    modal.setAttribute("aria-label", "Custom 3:4 Grid Builder");
+    modal.setAttribute("aria-label", "Custom Grid Builder");
     activeModalEl = modal;
 
     const prevBodyOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
 
+    const initFmt = getActiveFormat();
     modal.innerHTML = `
       <div class="kh-gb-shell">
         <header class="kh-gb-topbar">
           <div class="kh-gb-brand">
-            <span class="kh-gb-kicker">INSTAGRAM STUDIO · 1080 × 1440 (3:4)</span>
+            <span class="kh-gb-kicker" id="kh-gb-kicker">INSTAGRAM STUDIO · ${initFmt.w} × ${initFmt.h} (${initFmt.label.toUpperCase()})</span>
             <h2 class="kh-gb-heading">build your own grid</h2>
           </div>
           <div class="kh-gb-top-actions">
@@ -325,10 +336,10 @@
         </header>
 
         <div class="kh-gb-workspace">
-          <!-- Left / Top: 3:4 Editorial Grid Stage -->
+          <!-- Left / Top: Interactive Editorial Grid Stage -->
           <div class="kh-gb-stage-col">
             <div class="kh-gb-stage-frame">
-              <div class="kh-gb-stage" id="kh-gb-stage" aria-label="Interactive 3 by 4 photo grid canvas"></div>
+              <div class="kh-gb-stage" id="kh-gb-stage" style="aspect-ratio:${initFmt.w} / ${initFmt.h};" aria-label="Interactive photo grid canvas"></div>
             </div>
 
             <!-- Active Cell Quick Controls -->
@@ -349,11 +360,17 @@
             </div>
           </div>
 
-          <!-- Right / Bottom: Templates, Photo Picker & Export -->
+          <!-- Right / Bottom: Format, Templates, Photo Picker & Export -->
           <div class="kh-gb-controls-col">
             <section class="kh-gb-panel-block">
               <div class="kh-gb-block-head">
-                <span class="kh-gb-block-title">1. Choose Layout (3:4)</span>
+                <span class="kh-gb-block-title" id="kh-gb-layout-heading">1. Format &amp; Layout</span>
+                <div class="kh-gb-format-toggle" id="kh-gb-format-toggle" role="group" aria-label="Instagram grid format">
+                  <button type="button" class="kh-gb-format-btn is-active" data-gb-format="post" aria-pressed="true">Post <span class="kh-gb-format-dim">3:4</span></button>
+                  <button type="button" class="kh-gb-format-btn" data-gb-format="story" aria-pressed="false">Story <span class="kh-gb-format-dim">9:16</span></button>
+                </div>
+              </div>
+              <div class="kh-gb-block-subhead">
                 <span class="kh-gb-block-hint" id="kh-gb-template-title"></span>
               </div>
               <div class="kh-gb-template-strip" id="kh-gb-template-strip">
@@ -385,10 +402,10 @@
             </section>
 
             <footer class="kh-gb-export-footer">
-              <p class="kh-gb-status" id="kh-gb-status">Drag to position &middot; Pinch or slide to zoom &middot; Exports at 1080×1440 px</p>
+              <p class="kh-gb-status" id="kh-gb-status">Drag to position &middot; Pinch or slide to zoom &middot; Exports at ${initFmt.w}×${initFmt.h} px</p>
               <div class="kh-gb-export-actions">
                 <button type="button" class="kh-gb-export-btn is-gold" id="kh-gb-download-btn">
-                  &darr; Download Grid (1080×1440)
+                  &darr; Download ${initFmt.label} (${initFmt.w}×${initFmt.h})
                 </button>
                 ${canNativeShare ? `
                   <button type="button" class="kh-gb-export-btn is-outline" id="kh-gb-share-btn">
@@ -404,7 +421,9 @@
 
     document.body.appendChild(modal);
 
+    const kickerEl = modal.querySelector("#kh-gb-kicker");
     const stageEl = modal.querySelector("#kh-gb-stage");
+    const formatToggleEl = modal.querySelector("#kh-gb-format-toggle");
     const templateStripEl = modal.querySelector("#kh-gb-template-strip");
     const templateTitleEl = modal.querySelector("#kh-gb-template-title");
     const photoGridEl = modal.querySelector("#kh-gb-photo-grid");
@@ -491,8 +510,9 @@
     }
 
     function refreshAllCellTransforms() {
+      const fmt = getActiveFormat();
       const tpl = getTemplateById(activeTemplateId);
-      const count = tpl.buildCells(EXPORT_W, EXPORT_H, BORDER_PX).length;
+      const count = tpl.buildCells(fmt.w, fmt.h, fmt.gap).length;
       for (let i = 0; i < count; i++) {
         applyCellImageTransform(i);
       }
@@ -501,20 +521,42 @@
     function setStatus(msg, isError) {
       statusMessage = msg || "";
       if (!statusEl) return;
-      statusEl.textContent = statusMessage || "Drag to position · Pinch or slide to zoom · Exports at 1080×1440 px";
+      const fmt = getActiveFormat();
+      statusEl.textContent = statusMessage || `Drag to position · Pinch or slide to zoom · Exports at ${fmt.w}×${fmt.h} px`;
       statusEl.classList.toggle("is-error", !!isError);
     }
 
+    function syncFormatChrome() {
+      const fmt = getActiveFormat();
+      if (kickerEl) {
+        kickerEl.textContent = `INSTAGRAM STUDIO · ${fmt.w} × ${fmt.h} (${fmt.label.toUpperCase()})`;
+      }
+      stageEl.style.aspectRatio = `${fmt.w} / ${fmt.h}`;
+      stageEl.classList.toggle("is-story", fmt.id === "story");
+      if (formatToggleEl) {
+        formatToggleEl.querySelectorAll("[data-gb-format]").forEach((btn) => {
+          const isMatch = btn.dataset.gbFormat === fmt.id;
+          btn.classList.toggle("is-active", isMatch);
+          btn.setAttribute("aria-pressed", isMatch ? "true" : "false");
+        });
+      }
+      if (!isExporting) {
+        downloadBtn.innerHTML = `&darr; Download ${fmt.label} (${fmt.w}×${fmt.h})`;
+      }
+      if (!statusMessage) setStatus("");
+    }
+
     function updateCellBar() {
+      const fmt = getActiveFormat();
       const tpl = getTemplateById(activeTemplateId);
-      const cells = tpl.buildCells(EXPORT_W, EXPORT_H, BORDER_PX);
+      const cells = tpl.buildCells(fmt.w, fmt.h, fmt.gap);
       if (selectedCellIndex >= cells.length) selectedCellIndex = 0;
 
       const slot = slotStates[selectedCellIndex];
       const hasPhoto = !!(slot && slot.photo);
       const placedCount = cells.filter((_, idx) => !!(slotStates[idx] && slotStates[idx].photo)).length;
 
-      templateTitleEl.textContent = `${tpl.title} · ${placedCount}/${cells.length} filled`;
+      templateTitleEl.textContent = `${fmt.label} (${fmt.ratioText}) · ${tpl.title} · ${placedCount}/${cells.length} filled`;
 
       if (hasPhoto) {
         const info = getPlacedPhotoInfo(slot);
@@ -547,20 +589,23 @@
     }
 
     function renderStage() {
+      const fmt = getActiveFormat();
       const tpl = getTemplateById(activeTemplateId);
-      const cells = tpl.buildCells(EXPORT_W, EXPORT_H, BORDER_PX);
+      const cells = tpl.buildCells(fmt.w, fmt.h, fmt.gap);
       if (selectedCellIndex >= cells.length) selectedCellIndex = 0;
 
-      // Render percentage coordinates derived directly from EXPORT_W × EXPORT_H so outer
-      // border & divider proportions stay faithful to the 1080×1440 export at any viewport size.
+      syncFormatChrome();
+
+      // Render percentage coordinates derived directly from active format dimensions so outer
+      // border & divider proportions stay faithful to the Post (1080×1440) or Story (1080×1920) export.
       stageEl.innerHTML = cells.map((rect, idx) => {
         const slot = slotStates[idx];
         const info = getPlacedPhotoInfo(slot);
         const isSelected = idx === selectedCellIndex;
-        const leftPct = (rect.x / EXPORT_W) * 100;
-        const topPct = (rect.y / EXPORT_H) * 100;
-        const widthPct = (rect.w / EXPORT_W) * 100;
-        const heightPct = (rect.h / EXPORT_H) * 100;
+        const leftPct = (rect.x / fmt.w) * 100;
+        const topPct = (rect.y / fmt.h) * 100;
+        const widthPct = (rect.w / fmt.w) * 100;
+        const heightPct = (rect.h / fmt.h) * 100;
         const imgSrc = info && info.version ? withDeliveryImgCb(info.version.previewUrl) : "";
 
         return `
@@ -612,8 +657,9 @@
         return;
       }
 
+      const fmt = getActiveFormat();
       const tpl = getTemplateById(activeTemplateId);
-      const activeCount = tpl.buildCells(EXPORT_W, EXPORT_H, BORDER_PX).length;
+      const activeCount = tpl.buildCells(fmt.w, fmt.h, fmt.gap).length;
       const usedCountMap = new Map();
       for (let i = 0; i < activeCount; i++) {
         const st = slotStates[i];
@@ -644,8 +690,9 @@
     }
 
     function selectCell(idx) {
+      const fmt = getActiveFormat();
       const tpl = getTemplateById(activeTemplateId);
-      const count = tpl.buildCells(EXPORT_W, EXPORT_H, BORDER_PX).length;
+      const count = tpl.buildCells(fmt.w, fmt.h, fmt.gap).length;
       if (idx < 0 || idx >= count) return;
       selectedCellIndex = idx;
       stageEl.querySelectorAll(".kh-gb-cell").forEach((el) => {
@@ -657,8 +704,9 @@
 
     function assignPhotoToSelectedCell(photo) {
       if (!photo) return;
+      const fmt = getActiveFormat();
       const tpl = getTemplateById(activeTemplateId);
-      const count = tpl.buildCells(EXPORT_W, EXPORT_H, BORDER_PX).length;
+      const count = tpl.buildCells(fmt.w, fmt.h, fmt.gap).length;
       const chosenTone = (pickerToneOverride !== "auto" && photo.versions[pickerToneOverride])
         ? pickerToneOverride
         : photo.defaultTone;
@@ -687,6 +735,21 @@
       setStatus("");
       renderStage();
       renderPhotoPicker();
+    }
+
+    // Format switcher (Post 3:4 vs Story 9:16)
+    if (formatToggleEl) {
+      formatToggleEl.addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-gb-format]");
+        if (!btn) return;
+        const newFmt = btn.dataset.gbFormat;
+        if (!newFmt || !FORMATS[newFmt] || newFmt === activeFormatId) return;
+        activeFormatId = newFmt;
+        setStatus("");
+        renderStage();
+        renderPhotoPicker();
+        requestAnimationFrame(refreshAllCellTransforms);
+      });
     }
 
     // Template switcher
@@ -773,8 +836,9 @@
 
     // Auto-fill empty boxes
     autoFillBtn.addEventListener("click", () => {
+      const fmt = getActiveFormat();
       const tpl = getTemplateById(activeTemplateId);
-      const count = tpl.buildCells(EXPORT_W, EXPORT_H, BORDER_PX).length;
+      const count = tpl.buildCells(fmt.w, fmt.h, fmt.gap).length;
       const pool = getFilteredPhotos();
       if (pool.length === 0) return;
 
@@ -962,16 +1026,17 @@
     window.addEventListener("resize", onResize);
 
     async function renderExportCanvasBlob() {
+      const fmt = getActiveFormat();
       const tpl = getTemplateById(activeTemplateId);
-      const cells = tpl.buildCells(EXPORT_W, EXPORT_H, BORDER_PX);
+      const cells = tpl.buildCells(fmt.w, fmt.h, fmt.gap);
       const canvas = document.createElement("canvas");
-      canvas.width = EXPORT_W;
-      canvas.height = EXPORT_H;
+      canvas.width = fmt.w;
+      canvas.height = fmt.h;
       const ctx = canvas.getContext("2d");
 
       // Crisp black outer border & divider grid background
       ctx.fillStyle = "#000000";
-      ctx.fillRect(0, 0, EXPORT_W, EXPORT_H);
+      ctx.fillRect(0, 0, fmt.w, fmt.h);
 
       const loadJobs = cells.map((rect, idx) => {
         const slot = slotStates[idx];
@@ -991,8 +1056,8 @@
           ctx.fillRect(rect.x, rect.y, rect.w, rect.h);
           return;
         }
-        const natW = img.naturalWidth || img.width || EXPORT_W;
-        const natH = img.naturalHeight || img.height || EXPORT_H;
+        const natW = img.naturalWidth || img.width || fmt.w;
+        const natH = img.naturalHeight || img.height || fmt.h;
         const layout = computeCellImageLayout(rect.w, rect.h, natW, natH, slot.zoom, slot.panX, slot.panY);
 
         ctx.save();
@@ -1006,31 +1071,31 @@
       const blob = await new Promise((resolve, reject) => {
         canvas.toBlob((outBlob) => {
           if (outBlob) resolve(outBlob);
-          else reject(new Error("Could not encode 1080×1440 grid JPEG."));
+          else reject(new Error(`Could not encode ${fmt.w}×${fmt.h} grid JPEG.`));
         }, "image/jpeg", 0.95);
       });
 
-      return { blob, filename: `${safeSlugName}-grid-${tpl.id}-1080x1440.jpg` };
+      return { blob, filename: `${safeSlugName}-${fmt.id}-${tpl.id}-${fmt.w}x${fmt.h}.jpg`, format: fmt };
     }
 
     async function handleExport(preferNativeShare) {
       if (isExporting) return;
+      const fmt = getActiveFormat();
       isExporting = true;
       downloadBtn.disabled = true;
       if (shareBtn) shareBtn.disabled = true;
-      const origDlText = downloadBtn.innerHTML;
-      downloadBtn.textContent = "Building 1080×1440 Grid…";
-      setStatus("Rendering high-resolution 1080×1440 JPEG…");
+      downloadBtn.textContent = `Building ${fmt.w}×${fmt.h} ${fmt.label}…`;
+      setStatus(`Rendering high-resolution ${fmt.w}×${fmt.h} JPEG…`);
 
       try {
-        const { blob, filename } = await renderExportCanvasBlob();
-        root.__khLastExportedGrid = { width: EXPORT_W, height: EXPORT_H, size: blob.size, type: blob.type, filename };
+        const { blob, filename, format } = await renderExportCanvasBlob();
+        root.__khLastExportedGrid = { width: format.w, height: format.h, formatId: format.id, size: blob.size, type: blob.type, filename };
 
         if (preferNativeShare && supportsNativePhotoShare()) {
           const file = new File([blob], filename, { type: "image/jpeg" });
           try {
             await navigator.share({ files: [file], title: filename });
-            setStatus("Saved / Shared 1080×1440 Grid ✓");
+            setStatus(`Saved / Shared ${format.w}×${format.h} ${format.label} ✓`);
             return;
           } catch (shareErr) {
             if (shareErr && shareErr.name === "AbortError") {
@@ -1041,13 +1106,13 @@
         }
 
         triggerBlobDownload(blob, filename);
-        setStatus(`Downloaded ${filename} (1080×1440) ✓`);
+        setStatus(`Downloaded ${filename} (${format.w}×${format.h}) ✓`);
       } catch (err) {
         console.error("Grid export failed:", err);
         setStatus((err && err.message) || "Export failed. Please try again.", true);
       } finally {
         isExporting = false;
-        downloadBtn.innerHTML = origDlText;
+        syncFormatChrome();
         updateCellBar();
       }
     }
@@ -1075,6 +1140,10 @@
 
     // Expose programmatic test hooks cleanly for unit/browser inspection
     root.__khActiveGridBuilder = {
+      selectFormat: (fmtId) => {
+        const btn = formatToggleEl && formatToggleEl.querySelector(`[data-gb-format="${fmtId}"]`);
+        if (btn) btn.click();
+      },
       selectTemplate: (tplId) => {
         const btn = templateStripEl.querySelector(`[data-gb-tpl="${tplId}"]`);
         if (btn) btn.click();

@@ -10573,7 +10573,7 @@
               </button>
               ${(!isDigitalsMode && catalog.looks.length > 0) ? `
                 <button type="button" class="portal-delivery-btn is-outline" id="delivery-open-grid-builder-btn">
-                  &#10022; Build Your Own Grid (3:4)
+                  &#10022; Build Your Own Grid
                 </button>
               ` : ""}
             </div>
