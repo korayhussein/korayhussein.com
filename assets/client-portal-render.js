@@ -11,6 +11,17 @@
 (function() {
   "use strict";
 
+  const GDRIVE_DELIVERY_BASE = "https://koray-gdrive-delivery.korayhussein.workers.dev";
+  function gdriveDeliveryUrl(query) {
+    return `${GDRIVE_DELIVERY_BASE}/?${query}`;
+  }
+  function upgradeLegacyGdriveUrl(url) {
+    if (typeof url === "string" && url.startsWith("/api/gdrive-delivery")) {
+      return `${GDRIVE_DELIVERY_BASE}/${url.slice("/api/gdrive-delivery".length)}`;
+    }
+    return url;
+  }
+
   let activeShootId = null;
   let cachedShootRef = null;
   let portalViewMode = "client"; // "client" | "agency"
@@ -1658,7 +1669,7 @@
         !shoot.coverImage.startsWith("blob:") && 
         !shoot.coverImage.startsWith("blobKey:") && 
         shoot.coverImage !== "photos/sets/bree/001_hero.jpg") {
-      return shoot.coverImage;
+      return upgradeLegacyGdriveUrl(shoot.coverImage);
     }
 
     // 2. Extract real filename & tone from coverFilename or coverBlobKey
@@ -1701,10 +1712,10 @@
 
     // 5. Google Drive hero portrait fallback for Digitals-only / Final-Delivery-only shoots (0 proofs)
     if (shoot.digitalsHeroFileId) {
-      return `/api/gdrive-delivery?fileId=${encodeURIComponent(shoot.digitalsHeroFileId)}&sz=w1200`;
+      return gdriveDeliveryUrl(`fileId=${encodeURIComponent(shoot.digitalsHeroFileId)}&sz=w1200`);
     }
     if (shoot.deliveryHeroFileId) {
-      return `/api/gdrive-delivery?fileId=${encodeURIComponent(shoot.deliveryHeroFileId)}&sz=w1200`;
+      return gdriveDeliveryUrl(`fileId=${encodeURIComponent(shoot.deliveryHeroFileId)}&sz=w1200`);
     }
     if (!shoot.images || shoot.images.length === 0) {
       return "photos/splash/Bree Splash.jpg";
@@ -2081,11 +2092,14 @@
       delete cleanShoot.__prepared;
 
       // Sanitize coverImage: prevent base64 blobs or temporary blob URLs from bloating Firestore
+      if (cleanShoot.coverImage) {
+        cleanShoot.coverImage = upgradeLegacyGdriveUrl(cleanShoot.coverImage);
+      }
       if (!cleanShoot.coverImage || cleanShoot.coverImage.startsWith("blob:") || cleanShoot.coverImage.startsWith("blobKey:") || cleanShoot.coverImage.startsWith("data:") || cleanShoot.coverImage === "photos/sets/bree/001_hero.jpg") {
         if (cleanShoot.digitalsHeroFileId) {
-          cleanShoot.coverImage = `/api/gdrive-delivery?fileId=${encodeURIComponent(cleanShoot.digitalsHeroFileId)}&sz=w1200`;
+          cleanShoot.coverImage = gdriveDeliveryUrl(`fileId=${encodeURIComponent(cleanShoot.digitalsHeroFileId)}&sz=w1200`);
         } else if (cleanShoot.deliveryHeroFileId) {
-          cleanShoot.coverImage = `/api/gdrive-delivery?fileId=${encodeURIComponent(cleanShoot.deliveryHeroFileId)}&sz=w1200`;
+          cleanShoot.coverImage = gdriveDeliveryUrl(`fileId=${encodeURIComponent(cleanShoot.deliveryHeroFileId)}&sz=w1200`);
         } else if (cleanShoot.images && cleanShoot.images[0]) {
           const tone = cleanShoot.coverTone || "colour";
           const coverFn = cleanShoot.coverFilename || cleanShoot.images[0].filename || "Asha-001.jpg";
@@ -2162,11 +2176,14 @@
             }
 
             // Ensure cover image isn't a dead device-local blob: URL or placeholder
+            if (shootMeta.coverImage) {
+              shootMeta.coverImage = upgradeLegacyGdriveUrl(shootMeta.coverImage);
+            }
             if (!shootMeta.coverImage || shootMeta.coverImage.startsWith("blob:") || shootMeta.coverImage.startsWith("blobKey:") || shootMeta.coverImage === "photos/sets/bree/001_hero.jpg") {
               if (shootMeta.digitalsHeroFileId) {
-                shootMeta.coverImage = `/api/gdrive-delivery?fileId=${encodeURIComponent(shootMeta.digitalsHeroFileId)}&sz=w1200`;
+                shootMeta.coverImage = gdriveDeliveryUrl(`fileId=${encodeURIComponent(shootMeta.digitalsHeroFileId)}&sz=w1200`);
               } else if (shootMeta.deliveryHeroFileId) {
-                shootMeta.coverImage = `/api/gdrive-delivery?fileId=${encodeURIComponent(shootMeta.deliveryHeroFileId)}&sz=w1200`;
+                shootMeta.coverImage = gdriveDeliveryUrl(`fileId=${encodeURIComponent(shootMeta.deliveryHeroFileId)}&sz=w1200`);
               } else if (shootMeta.images && shootMeta.images[0]) {
                 const tone = shootMeta.coverTone || "colour";
                 const coverFn = shootMeta.coverFilename || shootMeta.images[0].filename || "Asha-001.jpg";
@@ -5610,7 +5627,7 @@
           const heroCacheKey = `${folderId}::delivery::${cbVal}`;
           let data = forceFresh ? null : deliveryCatalogCache[heroCacheKey];
           if (!data) {
-            const url = `/api/gdrive-delivery?folderId=${encodeURIComponent(folderId)}&mode=delivery&v=2${forceFresh ? `&fresh=1&cb=${cbVal}` : (cbVal ? `&cb=${encodeURIComponent(cbVal)}` : "")}`;
+            const url = gdriveDeliveryUrl(`folderId=${encodeURIComponent(folderId)}&mode=delivery&v=2${forceFresh ? `&fresh=1&cb=${cbVal}` : (cbVal ? `&cb=${encodeURIComponent(cbVal)}` : "")}`);
             const res = await fetch(url);
             data = await res.json();
             if (!res.ok) throw new Error(data.error || "Unable to read Drive folder.");
@@ -6822,7 +6839,7 @@
             const probeCacheKey = `${probeFolderId}::${probeMode}`;
             let probeCatalog = deliveryCatalogCache[probeCacheKey];
             if (!probeCatalog) {
-              const probeRes = await fetch(`/api/gdrive-delivery?folderId=${encodeURIComponent(probeFolderId)}&mode=${probeMode}`);
+              const probeRes = await fetch(gdriveDeliveryUrl(`folderId=${encodeURIComponent(probeFolderId)}&mode=${probeMode}`));
               if (probeRes.ok) {
                 probeCatalog = await probeRes.json();
                 deliveryCatalogCache[probeCacheKey] = probeCatalog;
@@ -6841,7 +6858,7 @@
                 if (firstDriveFileId) break;
               }
               if (firstDriveFileId) {
-                firstCover = `/api/gdrive-delivery?fileId=${encodeURIComponent(firstDriveFileId)}&sz=w1200`;
+                firstCover = gdriveDeliveryUrl(`fileId=${encodeURIComponent(firstDriveFileId)}&sz=w1200`);
                 if (digitalsFolderId && !builderState.digitalsHeroFileId) {
                   builderState.digitalsHeroFileId = firstDriveFileId;
                 } else if (deliveryFolderId && !builderState.deliveryHeroFileId) {
@@ -9963,7 +9980,7 @@
     let rawCatalog = deliveryCatalogCache[cacheKey] || null;
     if (!rawCatalog) {
       try {
-        const res = await fetch(`/api/gdrive-delivery?folderId=${encodeURIComponent(folderId)}&mode=${apiMode}&v=2${cbVal ? `&cb=${encodeURIComponent(cbVal)}` : ""}`);
+        const res = await fetch(gdriveDeliveryUrl(`folderId=${encodeURIComponent(folderId)}&mode=${apiMode}&v=2${cbVal ? `&cb=${encodeURIComponent(cbVal)}` : ""}`));
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || "Unable to load Google Drive folder.");
         rawCatalog = data;
@@ -10061,7 +10078,7 @@
           shoot.digitalsHeading = customHeading.trim();
           shoot.digitalsHeroFileId = customHeroFileId.trim();
           if (!hasProofs && customHeroFileId.trim()) {
-            shoot.coverImage = `/api/gdrive-delivery?fileId=${encodeURIComponent(customHeroFileId.trim())}&sz=w1200`;
+            shoot.coverImage = gdriveDeliveryUrl(`fileId=${encodeURIComponent(customHeroFileId.trim())}&sz=w1200`);
           }
         } else {
           shoot.deliveryHeading = customHeading.trim();
@@ -10130,7 +10147,7 @@
 
     function resolveOriginalUrl(v) {
       if (!v) return "";
-      return `/api/gdrive-delivery?fileId=${encodeURIComponent(v.fileId)}&original=1`;
+      return gdriveDeliveryUrl(`fileId=${encodeURIComponent(v.fileId)}&original=1`);
     }
 
     function getLookActiveTone(look) {
@@ -10308,7 +10325,7 @@
         if (!item.fileId) return item;
         return {
           ...item,
-          url: `/api/gdrive-delivery?fileId=${encodeURIComponent(item.fileId)}&sz=${szForShare}`
+          url: gdriveDeliveryUrl(`fileId=${encodeURIComponent(item.fileId)}&sz=${szForShare}`)
         };
       });
 
@@ -10818,7 +10835,7 @@
           refreshDeliveryBtn.textContent = "Refreshing...";
           try {
             const newCb = Date.now();
-            const res = await fetch(`/api/gdrive-delivery?folderId=${encodeURIComponent(folderId)}&mode=delivery&v=2&fresh=1&cb=${newCb}`);
+            const res = await fetch(gdriveDeliveryUrl(`folderId=${encodeURIComponent(folderId)}&mode=delivery&v=2&fresh=1&cb=${newCb}`));
             const freshData = await res.json();
             if (!res.ok) throw new Error(freshData.error || "Unable to refresh Google Drive folder.");
             clearDeliveryCatalogCacheForFolder(folderId);
@@ -11034,7 +11051,7 @@
             fileId: fId,
             filename: fn,
             downloadName: `${lookLab.replace(/[^a-zA-Z0-9]+/g, "_")}_${stem}_${safeTone}${ext}`,
-            url: `/api/gdrive-delivery?fileId=${encodeURIComponent(fId)}&original=1`
+            url: gdriveDeliveryUrl(`fileId=${encodeURIComponent(fId)}&original=1`)
           };
           handleCameraRollSave([singleItem], saveBtn, `${lookLab} · ${fn}`);
           return;

@@ -117,7 +117,7 @@ export default async function handler(req, res) {
             if (meta.shootTitle && !shootTitle) shootTitle = meta.shootTitle;
 
             if (isDigitals && meta.digitalsHeroFileId) {
-              coverImage = `/api/gdrive-delivery?fileId=${encodeURIComponent(meta.digitalsHeroFileId)}&sz=w1200`;
+              coverImage = `https://koray-gdrive-delivery.korayhussein.workers.dev/?fileId=${encodeURIComponent(meta.digitalsHeroFileId)}&sz=w1200`;
             } else if (isDigitals && meta.digitalsCoverImage) {
               coverImage = meta.digitalsCoverImage;
             } else if (isDelivery && meta.deliveryCoverImage) {
@@ -125,6 +125,9 @@ export default async function handler(req, res) {
             }
             if (!coverImage && meta.coverImage) {
               coverImage = meta.coverImage;
+            }
+            if (typeof coverImage === "string" && coverImage.startsWith("/api/gdrive-delivery")) {
+              coverImage = `https://koray-gdrive-delivery.korayhussein.workers.dev/${coverImage.slice("/api/gdrive-delivery".length)}`;
             }
           } catch (e) {}
         }
