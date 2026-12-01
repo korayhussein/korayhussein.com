@@ -10571,6 +10571,11 @@
               <button type="button" class="portal-delivery-btn is-outline" id="delivery-camera-roll-btn">
                 Save to Camera Roll (High Resolution)
               </button>
+              ${(!isDigitalsMode && catalog.looks.length > 0) ? `
+                <button type="button" class="portal-delivery-btn is-outline" id="delivery-open-grid-builder-btn">
+                  &#10022; Build Your Own Grid (3:4)
+                </button>
+              ` : ""}
             </div>
 
             <p class="portal-delivery-res-note">For Full Resolution images, please download the .ZIP file.</p>
@@ -10629,6 +10634,7 @@
               <div class="portal-delivery-section-actions">
                 <button type="button" class="portal-delivery-mini-btn" id="delivery-grids-zip-btn">&darr; Grids .ZIP (Full Res)</button>
                 <button type="button" class="portal-delivery-mini-btn is-gold-outline" id="delivery-grids-save-btn">Save Grids (High Res)</button>
+                <button type="button" class="portal-delivery-mini-btn is-gold-outline" id="delivery-grids-builder-btn">&#10022; Build Your Own</button>
               </div>
             </div>
 
@@ -10939,6 +10945,27 @@
           handleCameraRollSave(items, gridsSaveBtn, "Grid Layouts");
         });
       }
+
+      // Bind Interactive Client Grid Builder (3:4 Instagram Composer)
+      ["#delivery-open-grid-builder-btn", "#delivery-grids-builder-btn"].forEach(sel => {
+        const builderBtn = contentRoot.querySelector(sel);
+        if (builderBtn) {
+          builderBtn.addEventListener("click", () => {
+            if (typeof window.openClientGridBuilder === "function") {
+              window.openClientGridBuilder({
+                catalog,
+                shoot,
+                safeSlugName,
+                withDeliveryImgCb,
+                resolveOriginalUrl,
+                getToneShort,
+                supportsNativePhotoShare,
+                triggerBlobDownload
+              });
+            }
+          });
+        }
+      });
 
       // Delegated Click Handling for In-Place Look Tones, Look Rename, Look ZIP/Save, Card Tones, Card Save & Lightbox
       contentRoot._khImgRetryHandler = (e) => {
