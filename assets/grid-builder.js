@@ -165,36 +165,51 @@
    * Because zoom >= 1 and panX/panY are normalized in [-1, 1], the image is
    * mathematically guaranteed to completely cover (cellW × cellH) with zero gaps.
    */
-  function computeCellImageLayout(cellW, cellH, imgW, imgH, zoom, panX, panY) {
+  function computeCellImageLayout(cellW, cellH, imgW, imgH, zoom, panX, panY, rotation = 0) {
     const safeCellW = Math.max(1, Number(cellW) || 1);
     const safeCellH = Math.max(1, Number(cellH) || 1);
     const safeImgW = Math.max(1, Number(imgW) || 1);
     const safeImgH = Math.max(1, Number(imgH) || 1);
 
-    const coverScale = Math.max(safeCellW / safeImgW, safeCellH / safeImgH);
-    const clampedZoom = clamp(Number(zoom) || 1, 1, MAX_ZOOM);
-    const drawW = safeImgW * coverScale * clampedZoom;
-    const drawH = safeImgH * coverScale * clampedZoom;
+    const rot = ((Math.round((Number(rotation) || 0) / 90) * 90) % 360 + 360) % 360;
+    const isQuarterTurn = (rot === 90 || rot === 270);
+    const effW = isQuarterTurn ? safeImgH : safeImgW;
+    const effH = isQuarterTurn ? safeImgW : safeImgH;
 
-    const maxOffsetX = Math.max(0, (drawW - safeCellW) / 2);
-    const maxOffsetY = Math.max(0, (drawH - safeCellH) / 2);
+    const coverScale = Math.max(safeCellW / effW, safeCellH / effH);
+    const clampedZoom = clamp(Number(zoom) || 1, 1, MAX_ZOOM);
+    const scale = coverScale * clampedZoom;
+    const drawW = safeImgW * scale;
+    const drawH = safeImgH * scale;
+    const boundW = effW * scale;
+    const boundH = effH * scale;
+
+    const maxOffsetX = Math.max(0, (boundW - safeCellW) / 2);
+    const maxOffsetY = Math.max(0, (boundH - safeCellH) / 2);
 
     const normPanX = clamp(Number(panX) || 0, -1, 1);
     const normPanY = clamp(Number(panY) || 0, -1, 1);
 
-    const left = (safeCellW - drawW) / 2 + normPanX * maxOffsetX;
-    const top = (safeCellH - drawH) / 2 + normPanY * maxOffsetY;
+    const centerX = safeCellW / 2 + normPanX * maxOffsetX;
+    const centerY = safeCellH / 2 + normPanY * maxOffsetY;
+    const left = centerX - boundW / 2;
+    const top = centerY - boundH / 2;
 
     return {
       left,
       top,
+      centerX,
+      centerY,
       drawW,
       drawH,
+      boundW,
+      boundH,
       maxOffsetX,
       maxOffsetY,
       zoom: clampedZoom,
       panX: normPanX,
-      panY: normPanY
+      panY: normPanY,
+      rotation: rot
     };
   }
 
@@ -384,6 +399,7 @@
                 <div class="kh-gb-cell-tones" id="kh-gb-cell-tones"></div>
                 <div class="kh-gb-cell-btns">
                   <button type="button" class="kh-gb-chip-btn" id="kh-gb-swap-cell-btn" disabled>Swap</button>
+                  <button type="button" class="kh-gb-chip-btn" id="kh-gb-rotate-cell-btn" disabled title="Rotate 90°">&#8635; 90°</button>
                   <button type="button" class="kh-gb-chip-btn" id="kh-gb-reset-crop-btn" disabled>Reset Fit</button>
                   <button type="button" class="kh-gb-chip-btn is-danger" id="kh-gb-clear-cell-btn" disabled>Remove</button>
                 </div>
@@ -480,6 +496,7 @@
     const zoomSliderEl = modal.querySelector("#kh-gb-zoom-slider");
     const zoomValEl = modal.querySelector("#kh-gb-zoom-val");
     const swapCellBtn = modal.querySelector("#kh-gb-swap-cell-btn");
+    const rotateCellBtn = modal.querySelector("#kh-gb-rotate-cell-btn");
     const resetCropBtn = modal.querySelector("#kh-gb-reset-crop-btn");
     const clearCellBtn = modal.querySelector("#kh-gb-clear-cell-btn");
     const downloadBtn = modal.querySelector("#kh-gb-download-btn");
@@ -578,14 +595,20 @@
       const natW = (imgEl.naturalWidth > 0 ? imgEl.naturalWidth : (cachedDim && cachedDim.w)) || 1200;
       const natH = (imgEl.naturalHeight > 0 ? imgEl.naturalHeight : (cachedDim && cachedDim.h)) || 1800;
 
-      const layout = computeCellImageLayout(cellW, cellH, natW, natH, slot.zoom, slot.panX, slot.panY);
+      const layout = computeCellImageLayout(cellW, cellH, natW, natH, slot.zoom, slot.panX, slot.panY, slot.rotation || 0);
       slot.zoom = layout.zoom;
       slot.panX = layout.panX;
       slot.panY = layout.panY;
+      slot.rotation = layout.rotation;
 
+      const tx = layout.centerX - layout.drawW / 2;
+      const ty = layout.centerY - layout.drawH / 2;
       imgEl.style.width = `${layout.drawW}px`;
       imgEl.style.height = `${layout.drawH}px`;
-      imgEl.style.transform = `translate3d(${layout.left}px, ${layout.top}px, 0)`;
+      imgEl.style.transformOrigin = "center center";
+      imgEl.style.transform = layout.rotation
+        ? `translate3d(${tx}px, ${ty}px, 0) rotate(${layout.rotation}deg)`
+        : `translate3d(${tx}px, ${ty}px, 0)`;
     }
 
     function refreshAllCellTransforms() {
@@ -645,6 +668,7 @@
         zoomSliderEl.value = String(clamp(slot.zoom || 1, 1, MAX_ZOOM));
         zoomValEl.textContent = `${(slot.zoom || 1).toFixed(2).replace(/\.00$/, ".0")}×`;
         if (swapCellBtn) swapCellBtn.disabled = false;
+        if (rotateCellBtn) rotateCellBtn.disabled = false;
         resetCropBtn.disabled = false;
         clearCellBtn.disabled = false;
 
@@ -661,6 +685,7 @@
         zoomSliderEl.value = "1";
         zoomValEl.textContent = "1.0×";
         if (swapCellBtn) swapCellBtn.disabled = false;
+        if (rotateCellBtn) rotateCellBtn.disabled = true;
         resetCropBtn.disabled = true;
         clearCellBtn.disabled = true;
         cellTonesEl.innerHTML = "";
@@ -798,7 +823,8 @@
         toneKey: chosenTone,
         zoom: 1,
         panX: 0,
-        panY: 0
+        panY: 0,
+        rotation: 0
       };
 
       if (isMobileLayout()) {
@@ -923,6 +949,17 @@
       zoomValEl.textContent = `${slot.zoom.toFixed(2).replace(/\.00$/, ".0")}×`;
     });
 
+    // Rotate active cell image in 90° clockwise increments
+    if (rotateCellBtn) {
+      rotateCellBtn.addEventListener("click", () => {
+        const slot = slotStates[selectedCellIndex];
+        if (!slot || !slot.photo) return;
+        slot.rotation = ((slot.rotation || 0) + 90) % 360;
+        applyCellImageTransform(selectedCellIndex);
+        updateCellBar();
+      });
+    }
+
     // Reset crop & remove active cell
     resetCropBtn.addEventListener("click", () => {
       const slot = slotStates[selectedCellIndex];
@@ -930,6 +967,7 @@
       slot.zoom = 1;
       slot.panX = 0;
       slot.panY = 0;
+      slot.rotation = 0;
       applyCellImageTransform(selectedCellIndex);
       updateCellBar();
     });
@@ -961,7 +999,8 @@
             toneKey: chosenTone,
             zoom: 1,
             panX: 0,
-            panY: 0
+            panY: 0,
+            rotation: 0
           };
         }
       }
@@ -1061,7 +1100,7 @@
         gestureState.lastX = pair.cx;
         gestureState.lastY = pair.cy;
 
-        const curLayout = computeCellImageLayout(cellEl.clientWidth, cellEl.clientHeight, natW, natH, slot.zoom, slot.panX, slot.panY);
+        const curLayout = computeCellImageLayout(cellEl.clientWidth, cellEl.clientHeight, natW, natH, slot.zoom, slot.panX, slot.panY, slot.rotation || 0);
         if (curLayout.maxOffsetX > 0.5) slot.panX = clamp(slot.panX + dx / curLayout.maxOffsetX, -1, 1);
         if (curLayout.maxOffsetY > 0.5) slot.panY = clamp(slot.panY + dy / curLayout.maxOffsetY, -1, 1);
 
@@ -1081,7 +1120,7 @@
         gestureState.lastX = e.clientX;
         gestureState.lastY = e.clientY;
 
-        const curLayout = computeCellImageLayout(cellEl.clientWidth, cellEl.clientHeight, natW, natH, slot.zoom, slot.panX, slot.panY);
+        const curLayout = computeCellImageLayout(cellEl.clientWidth, cellEl.clientHeight, natW, natH, slot.zoom, slot.panX, slot.panY, slot.rotation || 0);
         if (curLayout.maxOffsetX > 0.5) slot.panX = clamp(slot.panX + dx / curLayout.maxOffsetX, -1, 1);
         if (curLayout.maxOffsetY > 0.5) slot.panY = clamp(slot.panY + dy / curLayout.maxOffsetY, -1, 1);
 
@@ -1194,13 +1233,17 @@
         }
         const natW = img.naturalWidth || img.width || fmt.w;
         const natH = img.naturalHeight || img.height || fmt.h;
-        const layout = computeCellImageLayout(rect.w, rect.h, natW, natH, slot.zoom, slot.panX, slot.panY);
+        const layout = computeCellImageLayout(rect.w, rect.h, natW, natH, slot.zoom, slot.panX, slot.panY, slot.rotation || 0);
 
         ctx.save();
         ctx.beginPath();
         ctx.rect(rect.x, rect.y, rect.w, rect.h);
         ctx.clip();
-        ctx.drawImage(img, rect.x + layout.left, rect.y + layout.top, layout.drawW, layout.drawH);
+        ctx.translate(rect.x + layout.centerX, rect.y + layout.centerY);
+        if (layout.rotation) {
+          ctx.rotate((layout.rotation * Math.PI) / 180);
+        }
+        ctx.drawImage(img, -layout.drawW / 2, -layout.drawH / 2, layout.drawW, layout.drawH);
         ctx.restore();
       });
 
