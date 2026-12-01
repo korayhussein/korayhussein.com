@@ -454,6 +454,9 @@
     const clearAllBtn = modal.querySelector("#kh-gb-clear-all-btn");
     const closeBtn = modal.querySelector("#kh-gb-close-btn");
 
+    let lastGestureWasTapOnEmpty = false;
+    let sheetOpenedAt = 0;
+
     function isMobileLayout() {
       return typeof window !== "undefined" && window.matchMedia && window.matchMedia("(max-width: 820px)").matches;
     }
@@ -471,6 +474,7 @@
 
     function openMobilePicker() {
       if (!pickerBlockEl) return;
+      sheetOpenedAt = Date.now();
       if (sheetTitleEl) sheetTitleEl.textContent = `Pick Photo for Box ${selectedCellIndex + 1}`;
       pickerBlockEl.classList.add("is-sheet-open");
       if (sheetBackdropEl) sheetBackdropEl.classList.add("is-sheet-open");
@@ -789,7 +793,10 @@
       sheetCloseEl.addEventListener("click", closeMobilePicker);
     }
     if (sheetBackdropEl) {
-      sheetBackdropEl.addEventListener("click", closeMobilePicker);
+      sheetBackdropEl.addEventListener("click", () => {
+        if (Date.now() - sheetOpenedAt < 300) return;
+        closeMobilePicker();
+      });
     }
     if (swapCellBtn) {
       swapCellBtn.addEventListener("click", () => {
@@ -959,13 +966,15 @@
       const cellIdx = Number(cellEl.dataset.gbCell);
       if (!Number.isInteger(cellIdx)) return;
 
-      try { stageEl.setPointerCapture(e.pointerId); } catch (err) {}
+      const slot = slotStates[cellIdx];
+      if (slot && slot.photo) {
+        try { stageEl.setPointerCapture(e.pointerId); } catch (err) {}
+      }
       activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
       // If starting a fresh gesture or grabbing a cell, bind to that cell
       if (activePointers.size === 1) {
         selectCell(cellIdx);
-        const slot = slotStates[cellIdx];
         gestureState = {
           cellIdx,
           mode: (slot && slot.photo) ? "pan" : "tap",
@@ -1047,21 +1056,38 @@
 
     function handlePointerEnd(e) {
       activePointers.delete(e.pointerId);
+      try {
+        if (stageEl.hasPointerCapture && stageEl.hasPointerCapture(e.pointerId)) {
+          stageEl.releasePointerCapture(e.pointerId);
+        }
+      } catch (err) {}
       if (activePointers.size === 1 && gestureState && gestureState.mode === "pinch") {
         const remaining = Array.from(activePointers.values())[0];
         gestureState.mode = "pan";
         gestureState.lastX = remaining.x;
         gestureState.lastY = remaining.y;
       } else if (activePointers.size === 0) {
-        if (gestureState && !gestureState.moved && gestureState.wasEmpty && isMobileLayout()) {
-          openMobilePicker();
-        }
+        lastGestureWasTapOnEmpty = Boolean(gestureState && !gestureState.moved && gestureState.wasEmpty);
         gestureState = null;
       }
     }
 
     stageEl.addEventListener("pointerup", handlePointerEnd);
     stageEl.addEventListener("pointercancel", handlePointerEnd);
+
+    // Open mobile picker sheet on clean click (avoids iOS synthetic ghost-click hitting backdrop)
+    stageEl.addEventListener("click", (e) => {
+      if (!isMobileLayout()) return;
+      const cellEl = e.target.closest("[data-gb-cell]");
+      const cellIdx = cellEl ? Number(cellEl.dataset.gbCell) : selectedCellIndex;
+      if (!Number.isInteger(cellIdx) || cellIdx < 0) return;
+      const slot = slotStates[cellIdx];
+      if (!slot || !slot.photo || lastGestureWasTapOnEmpty) {
+        lastGestureWasTapOnEmpty = false;
+        selectCell(cellIdx);
+        openMobilePicker();
+      }
+    });
 
     // Desktop mouse wheel zoom over filled cells
     stageEl.addEventListener("wheel", (e) => {

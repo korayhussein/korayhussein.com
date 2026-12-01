@@ -10573,11 +10573,6 @@
               <button type="button" class="portal-delivery-btn is-outline" id="delivery-camera-roll-btn">
                 Save to Camera Roll (High Resolution)
               </button>
-              ${(!isDigitalsMode && catalog.looks.length > 0) ? `
-                <button type="button" class="portal-delivery-btn is-outline" id="delivery-open-grid-builder-btn">
-                  &#10022; Build Your Own Grid
-                </button>
-              ` : ""}
             </div>
 
             <p class="portal-delivery-res-note">For Full Resolution images, please download the .ZIP file.</p>
@@ -10970,7 +10965,7 @@
       }
 
       // Bind Interactive Client Grid Builder (Instagram Post & Story Composer)
-      ["#delivery-open-grid-builder-btn", "#delivery-grids-builder-btn", "#delivery-grids-card-builder-btn"].forEach(sel => {
+      ["#delivery-grids-builder-btn", "#delivery-grids-card-builder-btn"].forEach(sel => {
         const builderBtn = contentRoot.querySelector(sel);
         if (builderBtn) {
           builderBtn.addEventListener("click", () => {
