@@ -443,7 +443,7 @@
             </section>
 
             <footer class="kh-gb-export-footer">
-              <p class="kh-gb-status" id="kh-gb-status">Drag to position &middot; Pinch or slide to zoom &middot; Exports at ${initFmt.w}×${initFmt.h} px</p>
+              <p class="kh-gb-status" id="kh-gb-status">Drag to position &middot; Use slider to zoom &middot; Exports at ${initFmt.w}×${initFmt.h} px</p>
               <div class="kh-gb-export-actions">
                 <button type="button" class="kh-gb-export-btn is-gold" id="kh-gb-download-btn">
                   &darr; Download ${initFmt.label} (${initFmt.w}×${initFmt.h})
@@ -601,7 +601,7 @@
       statusMessage = msg || "";
       if (!statusEl) return;
       const fmt = getActiveFormat();
-      statusEl.textContent = statusMessage || `Drag to position · Pinch or slide to zoom · Exports at ${fmt.w}×${fmt.h} px`;
+      statusEl.textContent = statusMessage || `Drag to position · Use slider to zoom · Exports at ${fmt.w}×${fmt.h} px`;
       statusEl.classList.toggle("is-error", !!isError);
     }
 
@@ -965,7 +965,7 @@
           };
         }
       }
-      setStatus("Auto-filled empty boxes — drag or pinch any photo to adjust.");
+      setStatus("Auto-filled empty boxes — drag or use the zoom slider to adjust.");
       renderStage();
       renderPhotoPicker();
     });
