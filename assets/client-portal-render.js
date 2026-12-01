@@ -9694,8 +9694,18 @@
         try {
           results[i] = await fetchOneItem(item);
         } catch (err) {
-          console.warn("Delivery file fetch error:", item.filename, err);
-          results[i] = null;
+          try {
+            const retryItem = (item && item.fallbackUrl && item.fallbackUrl !== item.url)
+              ? { ...item, url: item.fallbackUrl }
+              : item;
+            if (retryItem === item) {
+              await new Promise(resolve => setTimeout(resolve, 350));
+            }
+            results[i] = await fetchOneItem(retryItem);
+          } catch (retryErr) {
+            console.warn("Delivery file fetch error:", item.filename, retryErr || err);
+            results[i] = null;
+          }
         }
         completed++;
         emitProgress(true);
@@ -10325,7 +10335,8 @@
         if (!item.fileId) return item;
         return {
           ...item,
-          url: gdriveDeliveryUrl(`fileId=${encodeURIComponent(item.fileId)}&sz=${szForShare}`)
+          url: gdriveDeliveryUrl(`fileId=${encodeURIComponent(item.fileId)}&sz=${szForShare}`),
+          fallbackUrl: gdriveDeliveryUrl(`fileId=${encodeURIComponent(item.fileId)}&original=1`)
         };
       });
 

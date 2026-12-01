@@ -358,22 +358,39 @@ async function handleProxyImage(requestMethod, fileId, rawSz, isOriginal) {
   }
   const szMatch = String(rawSz || "w2000").match(/^w(\d{3,4})$/i);
   const clampedW = szMatch ? Math.min(4096, Math.max(400, parseInt(szMatch[1], 10))) : 2000;
+  const originalUrl = `https://drive.usercontent.google.com/download?id=${encodeURIComponent(fileId)}&export=download&confirm=t`;
   const upstreamUrl = isOriginal
-    ? `https://drive.usercontent.google.com/download?id=${encodeURIComponent(fileId)}&export=download&confirm=t`
+    ? originalUrl
     : `https://drive.google.com/thumbnail?id=${encodeURIComponent(fileId)}&sz=w${clampedW}`;
 
+  const fetchHeaders = {
+    "User-Agent": "Mozilla/5.0 (compatible; KorayHusseinGallery/1.0)"
+  };
   const fetchOpts = {
     redirect: "follow",
-    headers: {
-      "User-Agent": "Mozilla/5.0 (compatible; KorayHusseinGallery/1.0)"
-    }
+    headers: fetchHeaders
   };
   if (!isOriginal) {
-    fetchOpts.cf = { cacheTtl: 86400, cacheEverything: true };
+    fetchOpts.cf = {
+      cacheEverything: true,
+      cacheTtlByStatus: { "200-299": 86400, "400-599": 0 }
+    };
   }
 
-  const upstream = await fetch(upstreamUrl, fetchOpts);
-  if (!upstream.ok) {
+  let upstream = await fetch(upstreamUrl, fetchOpts);
+  let usedOriginalFallback = false;
+  const upstreamType = upstream.headers.get("content-type") || "";
+  if (!isOriginal && (!upstream.ok || /^text\/html/i.test(upstreamType))) {
+    if (upstream.body && upstream.body.cancel) await upstream.body.cancel();
+    const fallbackRes = await fetch(originalUrl, { redirect: "follow", headers: fetchHeaders });
+    const fallbackType = fallbackRes.headers.get("content-type") || "";
+    if (!fallbackRes.ok || /^text\/html/i.test(fallbackType)) {
+      if (fallbackRes.body && fallbackRes.body.cancel) await fallbackRes.body.cancel();
+      return sendJson(fallbackRes.status || upstream.status || 404, { error: "Failed to fetch image from Google Drive" });
+    }
+    upstream = fallbackRes;
+    usedOriginalFallback = true;
+  } else if (!upstream.ok) {
     return sendJson(upstream.status, { error: "Failed to fetch image from Google Drive" });
   }
 
@@ -382,7 +399,7 @@ async function handleProxyImage(requestMethod, fileId, rawSz, isOriginal) {
   const contentDisposition = upstream.headers.get("content-disposition");
   const cacheControl = isOriginal
     ? "private, max-age=3600, no-transform"
-    : "public, max-age=86400, s-maxage=86400";
+    : (usedOriginalFallback ? "public, max-age=3600" : "public, max-age=86400, s-maxage=86400");
 
   const responseHeaders = {
     "Content-Type": contentType,
