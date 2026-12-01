@@ -10500,7 +10500,9 @@
     }
 
     function renderDeliveryBody() {
-      const hasChapterNav = (catalog.looks.length > 1 || catalog.grids.length > 0);
+      const showGridBuilder = !isDigitalsMode && catalog.looks.length > 0;
+      const showGridsSection = catalog.grids.length > 0 || showGridBuilder;
+      const hasChapterNav = (catalog.looks.length > 1 || showGridsSection);
       const heroItem = resolveHeroPortrait();
       const showStudioCustomizer = isPhotographer || shoot.id === "test-delivery";
       const resolvedFolderUrl = (catalog && catalog.folderUrl) ? catalog.folderUrl : folderUrl;
@@ -10604,9 +10606,9 @@
                   ${isDigitalsMode ? escapeHtml(l.title) : `${formatDeliveryLookNum(l, idx)} &middot; ${escapeHtml(l.title)}`}
                 </a>
               `).join("")}
-              ${catalog.grids.length > 0 ? `
+              ${showGridsSection ? `
                 <a href="#delivery-grids-section" class="portal-delivery-jump-pill is-grid-pill" data-target="delivery-grids-section">
-                  Grid Layouts (${catalog.grids.length})
+                  ${catalog.grids.length > 0 ? `Grid Layouts (${catalog.grids.length})` : "Grid Layouts"}
                 </a>
               ` : ""}
             </div>
@@ -10622,52 +10624,73 @@
           `).join("")}
         </div>
 
-        ${catalog.grids.length > 0 ? `
+        ${showGridsSection ? `
           <!-- Dedicated Grid Layouts Exhibition Section -->
           <section class="portal-delivery-grids-section" id="delivery-grids-section">
             <div class="portal-delivery-section-header">
               <div>
                 <span class="portal-delivery-section-kicker">COMPOSITE SERIES</span>
                 <h2 class="portal-delivery-section-title">grid layouts</h2>
-                <span class="portal-delivery-section-meta">${catalog.grids.length} Curated Composite ${catalog.grids.length === 1 ? "Grid" : "Grids"}</span>
+                <span class="portal-delivery-section-meta">${catalog.grids.length > 0
+                  ? `${catalog.grids.length} Curated Composite ${catalog.grids.length === 1 ? "Grid" : "Grids"}${showGridBuilder ? " · Custom Grid Builder" : ""}`
+                  : "Create custom Instagram Post (3:4) & Story (9:16) grids from your portraits"}</span>
               </div>
               <div class="portal-delivery-section-actions">
-                <button type="button" class="portal-delivery-mini-btn" id="delivery-grids-zip-btn">&darr; Grids .ZIP (Full Res)</button>
-                <button type="button" class="portal-delivery-mini-btn is-gold-outline" id="delivery-grids-save-btn">Save Grids (High Res)</button>
-                <button type="button" class="portal-delivery-mini-btn is-gold-outline" id="delivery-grids-builder-btn">&#10022; Build Your Own</button>
+                ${catalog.grids.length > 0 ? `
+                  <button type="button" class="portal-delivery-mini-btn" id="delivery-grids-zip-btn">&darr; Grids .ZIP (Full Res)</button>
+                  <button type="button" class="portal-delivery-mini-btn is-gold-outline" id="delivery-grids-save-btn">Save Grids (High Res)</button>
+                ` : ""}
+                ${showGridBuilder ? `
+                  <button type="button" class="portal-delivery-mini-btn is-gold-outline" id="delivery-grids-builder-btn">&#10022; Build Your Own</button>
+                ` : ""}
               </div>
             </div>
 
-            <div class="portal-delivery-grids-grid">
-              ${catalog.grids.map(g => {
-                const curToneKey = resolveGridTone(g);
-                const gv = g.versions[curToneKey] || g.versions[Object.keys(g.versions)[0]];
-                const gDlUrl = resolveOriginalUrl(gv);
-                return `
-                  <article class="portal-delivery-card is-grid-card" data-grid-id="${escapeHtml(g.id)}" data-grid-look-key="${escapeHtml(String(g.lookKey || "").trim().toLowerCase())}">
-                    <div class="portal-delivery-img-wrap is-grid-wrap" data-kind="grid" data-grid-id="${escapeHtml(g.id)}">
-                      <img src="${escapeHtml(withDeliveryImgCb(gv.previewUrl))}" alt="${escapeHtml(g.lookTitle)} · ${escapeHtml(g.filename)}" class="portal-delivery-img" loading="lazy" decoding="async">
-                      <span class="portal-delivery-grid-badge">${escapeHtml(g.lookTitle)}</span>
-                    </div>
-                    <div class="portal-delivery-card-footer">
-                      <div class="portal-delivery-card-top">
-                        <span class="portal-delivery-card-fn" data-grid-fn-label="${escapeHtml(g.title)}">${escapeHtml(g.lookTitle)} &middot; ${escapeHtml(g.title)}</span>
-                        <button type="button" class="portal-delivery-fullres-link" data-card-save="1" data-file-id="${gv.fileId}" data-original-url="${escapeHtml(gDlUrl)}" data-filename="${escapeHtml(g.filename)}" data-tone="${escapeHtml(gv.toneLabel)}" data-look="${escapeHtml(g.lookTitle)}" title="Save Grid to Camera Roll / Download" aria-label="Download grid">Save &darr;</button>
+            ${showGridBuilder ? `
+              <div class="portal-delivery-builder-card">
+                <div class="portal-delivery-builder-copy">
+                  <span class="portal-delivery-builder-kicker">CUSTOM COMPOSITE STUDIO</span>
+                  <h3 class="portal-delivery-builder-title">build your own grid</h3>
+                  <p class="portal-delivery-builder-desc">Arrange your delivered portraits into 7 layouts for Instagram Post (3:4) or Story (9:16), drag &amp; pinch to zoom, and download at full Instagram resolution.</p>
+                </div>
+                <button type="button" class="portal-delivery-btn is-gold portal-delivery-builder-cta" id="delivery-grids-card-builder-btn">
+                  &#10022; Open Grid Builder
+                </button>
+              </div>
+            ` : ""}
+
+            ${catalog.grids.length > 0 ? `
+              <div class="portal-delivery-grids-grid">
+                ${catalog.grids.map(g => {
+                  const curToneKey = resolveGridTone(g);
+                  const gv = g.versions[curToneKey] || g.versions[Object.keys(g.versions)[0]];
+                  const gDlUrl = resolveOriginalUrl(gv);
+                  return `
+                    <article class="portal-delivery-card is-grid-card" data-grid-id="${escapeHtml(g.id)}" data-grid-look-key="${escapeHtml(String(g.lookKey || "").trim().toLowerCase())}">
+                      <div class="portal-delivery-img-wrap is-grid-wrap" data-kind="grid" data-grid-id="${escapeHtml(g.id)}">
+                        <img src="${escapeHtml(withDeliveryImgCb(gv.previewUrl))}" alt="${escapeHtml(g.lookTitle)} · ${escapeHtml(g.filename)}" class="portal-delivery-img" loading="lazy" decoding="async">
+                        <span class="portal-delivery-grid-badge">${escapeHtml(g.lookTitle)}</span>
                       </div>
-                      ${g.toneKeys.length > 1 ? `
-                        <div class="portal-delivery-card-tones">
-                          ${g.toneKeys.map(tKey => `
-                            <button type="button" class="portal-delivery-card-tone-btn ${curToneKey === tKey ? "is-active" : ""}" data-grid-tone="${tKey}">
-                              ${escapeHtml(getToneShort(tKey, shoot))}
-                            </button>
-                          `).join("")}
+                      <div class="portal-delivery-card-footer">
+                        <div class="portal-delivery-card-top">
+                          <span class="portal-delivery-card-fn" data-grid-fn-label="${escapeHtml(g.title)}">${escapeHtml(g.lookTitle)} &middot; ${escapeHtml(g.title)}</span>
+                          <button type="button" class="portal-delivery-fullres-link" data-card-save="1" data-file-id="${gv.fileId}" data-original-url="${escapeHtml(gDlUrl)}" data-filename="${escapeHtml(g.filename)}" data-tone="${escapeHtml(gv.toneLabel)}" data-look="${escapeHtml(g.lookTitle)}" title="Save Grid to Camera Roll / Download" aria-label="Download grid">Save &darr;</button>
                         </div>
-                      ` : ""}
-                    </div>
-                  </article>
-                `;
-              }).join("")}
-            </div>
+                        ${g.toneKeys.length > 1 ? `
+                          <div class="portal-delivery-card-tones">
+                            ${g.toneKeys.map(tKey => `
+                              <button type="button" class="portal-delivery-card-tone-btn ${curToneKey === tKey ? "is-active" : ""}" data-grid-tone="${tKey}">
+                                ${escapeHtml(getToneShort(tKey, shoot))}
+                              </button>
+                            `).join("")}
+                          </div>
+                        ` : ""}
+                      </div>
+                    </article>
+                  `;
+                }).join("")}
+              </div>
+            ` : ""}
           </section>
         ` : ""}
 
@@ -10946,8 +10969,8 @@
         });
       }
 
-      // Bind Interactive Client Grid Builder (3:4 Instagram Composer)
-      ["#delivery-open-grid-builder-btn", "#delivery-grids-builder-btn"].forEach(sel => {
+      // Bind Interactive Client Grid Builder (Instagram Post & Story Composer)
+      ["#delivery-open-grid-builder-btn", "#delivery-grids-builder-btn", "#delivery-grids-card-builder-btn"].forEach(sel => {
         const builderBtn = contentRoot.querySelector(sel);
         if (builderBtn) {
           builderBtn.addEventListener("click", () => {
