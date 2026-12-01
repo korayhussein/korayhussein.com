@@ -10160,10 +10160,14 @@
       return gdriveDeliveryUrl(`fileId=${encodeURIComponent(v.fileId)}&original=1`);
     }
 
+    const recoveredImgUrlMap = {};
+
     function withDeliveryImgCb(url) {
-      if (!url || !cbVal || String(url).includes("cb=")) return url;
-      const sep = String(url).includes("?") ? "&" : "?";
-      return `${url}${sep}cb=${encodeURIComponent(cbVal)}`;
+      if (!url) return url;
+      const busted = !String(url).includes("cb=")
+        ? `${url}${String(url).includes("?") ? "&" : "?"}cb=${encodeURIComponent(cbVal || "2")}`
+        : url;
+      return recoveredImgUrlMap[url] || recoveredImgUrlMap[busted] || busted;
     }
 
     function getLookActiveTone(look) {
@@ -10937,27 +10941,41 @@
       }
 
       // Delegated Click Handling for In-Place Look Tones, Look Rename, Look ZIP/Save, Card Tones, Card Save & Lightbox
+      contentRoot._khImgRetryHandler = (e) => {
+        const img = e.target;
+        if (!img || img.tagName !== "IMG") return;
+        if (!img.classList.contains("portal-delivery-img") && !img.classList.contains("portal-delivery-hero-img")) return;
+        const step = img.dataset.retryStep || "";
+        const curSrc = img.getAttribute("src") || img.src || "";
+        if (!img.dataset.origPreviewUrl && curSrc) {
+          img.dataset.origPreviewUrl = curSrc;
+        }
+        const origKey = img.dataset.origPreviewUrl || curSrc;
+        if (!step) {
+          img.dataset.retryStep = "1";
+          setTimeout(() => {
+            const base = curSrc.replace(/([?&])r=\d+(&|$)/, "$1").replace(/[?&]$/, "");
+            const sep = base.includes("?") ? "&" : "?";
+            const nextUrl = `${base}${sep}r=${Date.now()}`;
+            if (origKey) recoveredImgUrlMap[origKey] = nextUrl;
+            img.src = nextUrl;
+          }, 150);
+        } else if (step === "1") {
+          img.dataset.retryStep = "2";
+          const m = curSrc.match(/[?&]fileId=([^&]+)/);
+          if (m && m[1]) {
+            const nextUrl = gdriveDeliveryUrl(`fileId=${m[1]}&original=1&r=${Date.now()}`);
+            if (origKey) recoveredImgUrlMap[origKey] = nextUrl;
+            img.src = nextUrl;
+          }
+        }
+      };
+
       if (!contentRoot._khImgRetryBound) {
         contentRoot._khImgRetryBound = true;
         contentRoot.addEventListener("error", (e) => {
-          const img = e.target;
-          if (!img || img.tagName !== "IMG") return;
-          if (!img.classList.contains("portal-delivery-img") && !img.classList.contains("portal-delivery-hero-img")) return;
-          const step = img.dataset.retryStep || "";
-          const curSrc = img.getAttribute("src") || img.src || "";
-          if (!step) {
-            img.dataset.retryStep = "1";
-            setTimeout(() => {
-              const base = curSrc.replace(/([?&])r=\d+(&|$)/, "$1").replace(/[?&]$/, "");
-              const sep = base.includes("?") ? "&" : "?";
-              img.src = `${base}${sep}r=${Date.now()}`;
-            }, 700);
-          } else if (step === "1") {
-            img.dataset.retryStep = "2";
-            const m = curSrc.match(/[?&]fileId=([^&]+)/);
-            if (m && m[1]) {
-              img.src = gdriveDeliveryUrl(`fileId=${m[1]}&original=1&r=${Date.now()}`);
-            }
+          if (typeof contentRoot._khImgRetryHandler === "function") {
+            contentRoot._khImgRetryHandler(e);
           }
         }, true);
       }
