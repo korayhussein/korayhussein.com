@@ -340,6 +340,7 @@ function buildDeliveryCatalog(folderId, collectedFiles, mode = "delivery", selfO
 }
 
 function sendJson(status, data, cacheControl) {
+  const effectiveCacheControl = cacheControl || (status >= 400 ? "no-store, max-age=0" : "");
   return new Response(JSON.stringify(data), {
     status,
     headers: {
@@ -347,7 +348,7 @@ function sendJson(status, data, cacheControl) {
       "Access-Control-Allow-Origin": "*",
       "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
       "Access-Control-Allow-Headers": "Content-Type",
-      ...(cacheControl ? { "Cache-Control": cacheControl } : {})
+      ...(effectiveCacheControl ? { "Cache-Control": effectiveCacheControl } : {})
     }
   });
 }

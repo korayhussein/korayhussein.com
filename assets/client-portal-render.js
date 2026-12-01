@@ -10160,6 +10160,12 @@
       return gdriveDeliveryUrl(`fileId=${encodeURIComponent(v.fileId)}&original=1`);
     }
 
+    function withDeliveryImgCb(url) {
+      if (!url || !cbVal || String(url).includes("cb=")) return url;
+      const sep = String(url).includes("?") ? "&" : "?";
+      return `${url}${sep}cb=${encodeURIComponent(cbVal)}`;
+    }
+
     function getLookActiveTone(look) {
       if (!look) return "colour";
       return lookToneFilters[look.id] || (look.tones && look.tones[0] && look.tones[0].key) || "colour";
@@ -10465,7 +10471,7 @@
             return `
               <article class="portal-delivery-card" data-look-id="${look.id}" data-filename="${escapeHtml(item.filename)}">
                 <div class="portal-delivery-img-wrap" data-kind="portrait" data-look-id="${look.id}" data-filename="${escapeHtml(item.filename)}">
-                  <img src="${v.previewUrl}" alt="${escapeHtml(itemContextLabel)} · ${escapeHtml(item.filename)}" class="portal-delivery-img" loading="lazy" decoding="async">
+                  <img src="${escapeHtml(withDeliveryImgCb(v.previewUrl))}" alt="${escapeHtml(itemContextLabel)} · ${escapeHtml(item.filename)}" class="portal-delivery-img" loading="lazy" decoding="async">
                 </div>
                 <div class="portal-delivery-card-footer">
                   <div class="portal-delivery-card-top">
@@ -10574,7 +10580,7 @@
 
           ${heroItem ? `
             <div class="portal-delivery-hero-media" id="delivery-hero-media-trigger" title="Click to view full screen">
-              <img id="delivery-hero-img" src="${escapeHtml(heroItem.fullPreviewUrl || heroItem.previewUrl)}" alt="${escapeHtml(customHeading || fallbackHeading)}" class="portal-delivery-hero-img" loading="eager" decoding="async">
+              <img id="delivery-hero-img" src="${escapeHtml(withDeliveryImgCb(heroItem.fullPreviewUrl || heroItem.previewUrl))}" alt="${escapeHtml(customHeading || fallbackHeading)}" class="portal-delivery-hero-img" loading="eager" decoding="async">
               <span class="portal-delivery-hero-caption" id="delivery-hero-caption">${escapeHtml((isDigitalsMode && catalog.looks.length <= 1) ? heroItem.title : `${heroItem.lookTitle} · ${heroItem.title}`)}</span>
             </div>
           ` : ""}
@@ -10630,7 +10636,7 @@
                 return `
                   <article class="portal-delivery-card is-grid-card" data-grid-id="${escapeHtml(g.id)}" data-grid-look-key="${escapeHtml(String(g.lookKey || "").trim().toLowerCase())}">
                     <div class="portal-delivery-img-wrap is-grid-wrap" data-kind="grid" data-grid-id="${escapeHtml(g.id)}">
-                      <img src="${gv.previewUrl}" alt="${escapeHtml(g.lookTitle)} · ${escapeHtml(g.filename)}" class="portal-delivery-img" loading="lazy" decoding="async">
+                      <img src="${escapeHtml(withDeliveryImgCb(gv.previewUrl))}" alt="${escapeHtml(g.lookTitle)} · ${escapeHtml(g.filename)}" class="portal-delivery-img" loading="lazy" decoding="async">
                       <span class="portal-delivery-grid-badge">${escapeHtml(g.lookTitle)}</span>
                     </div>
                     <div class="portal-delivery-card-footer">
@@ -10931,6 +10937,31 @@
       }
 
       // Delegated Click Handling for In-Place Look Tones, Look Rename, Look ZIP/Save, Card Tones, Card Save & Lightbox
+      if (!contentRoot._khImgRetryBound) {
+        contentRoot._khImgRetryBound = true;
+        contentRoot.addEventListener("error", (e) => {
+          const img = e.target;
+          if (!img || img.tagName !== "IMG") return;
+          if (!img.classList.contains("portal-delivery-img") && !img.classList.contains("portal-delivery-hero-img")) return;
+          const step = img.dataset.retryStep || "";
+          const curSrc = img.getAttribute("src") || img.src || "";
+          if (!step) {
+            img.dataset.retryStep = "1";
+            setTimeout(() => {
+              const base = curSrc.replace(/([?&])r=\d+(&|$)/, "$1").replace(/[?&]$/, "");
+              const sep = base.includes("?") ? "&" : "?";
+              img.src = `${base}${sep}r=${Date.now()}`;
+            }, 700);
+          } else if (step === "1") {
+            img.dataset.retryStep = "2";
+            const m = curSrc.match(/[?&]fileId=([^&]+)/);
+            if (m && m[1]) {
+              img.src = gdriveDeliveryUrl(`fileId=${m[1]}&original=1&r=${Date.now()}`);
+            }
+          }
+        }, true);
+      }
+
       contentRoot.addEventListener("click", (e) => {
         const inlineRenameToggle = e.target.closest("[data-toggle-inline-look-rename]");
         if (inlineRenameToggle) {
@@ -11014,7 +11045,10 @@
           const v = item.versions[newTone];
           const dlUrl = resolveOriginalUrl(v);
           const img = card.querySelector(".portal-delivery-img");
-          if (img) img.src = v.previewUrl;
+          if (img) {
+            delete img.dataset.retryStep;
+            img.src = withDeliveryImgCb(v.previewUrl);
+          }
           const saveBtn = card.querySelector("[data-card-save]");
           if (saveBtn) {
             saveBtn.dataset.fileId = v.fileId;
@@ -11037,7 +11071,10 @@
           const gv = g.versions[newTone];
           const dlUrl = resolveOriginalUrl(gv);
           const img = card.querySelector(".portal-delivery-img");
-          if (img) img.src = gv.previewUrl;
+          if (img) {
+            delete img.dataset.retryStep;
+            img.src = withDeliveryImgCb(gv.previewUrl);
+          }
           const saveBtn = card.querySelector("[data-card-save]");
           if (saveBtn) {
             saveBtn.dataset.fileId = gv.fileId;
