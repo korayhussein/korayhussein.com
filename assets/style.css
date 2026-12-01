@@ -10878,12 +10878,14 @@ body.nav-open .floating-scroll-top-btn {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 22px;
+  align-items: start;
 }
 
 .portal-delivery-grids-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 24px;
+  align-items: start;
 }
 
 .portal-delivery-card {
@@ -10910,7 +10912,7 @@ body.nav-open .floating-scroll-top-btn {
 .portal-delivery-img-wrap {
   position: relative;
   width: 100%;
-  aspect-ratio: 2 / 3;
+  aspect-ratio: auto;
   background: #0a0a0a;
   overflow: hidden;
   cursor: zoom-in;
@@ -10918,11 +10920,10 @@ body.nav-open .floating-scroll-top-btn {
 
 .portal-delivery-img-wrap.is-grid-wrap {
   aspect-ratio: auto;
-  min-height: 260px;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 12px;
+  padding: 0;
   background: #070707;
 }
 
@@ -10932,8 +10933,8 @@ body.nav-open .floating-scroll-top-btn {
 
 .portal-delivery-img {
   width: 100%;
-  height: 100%;
-  object-fit: cover;
+  height: auto;
+  object-fit: contain;
   display: block;
   transition: transform 0.35s ease;
 }
@@ -10945,7 +10946,6 @@ body.nav-open .floating-scroll-top-btn {
 .portal-delivery-img-wrap.is-grid-wrap .portal-delivery-img {
   width: 100%;
   height: auto;
-  max-height: 540px;
   object-fit: contain;
 }
 
@@ -11151,7 +11151,7 @@ body.nav-open .floating-scroll-top-btn {
   position: relative;
   width: 100%;
   max-width: 540px;
-  aspect-ratio: 3 / 4;
+  aspect-ratio: auto;
   justify-self: end;
   border-radius: 12px;
   overflow: hidden;
@@ -11162,8 +11162,7 @@ body.nav-open .floating-scroll-top-btn {
 
 .portal-delivery-hero-img {
   width: 100%;
-  height: 100%;
-  object-fit: cover;
+  height: auto;
   display: block;
   transition: transform 0.35s ease;
 }
@@ -11355,7 +11354,7 @@ body.nav-open .floating-scroll-top-btn {
     order: -1;
     width: 100%;
     max-width: 360px;
-    aspect-ratio: 3 / 4;
+    aspect-ratio: auto;
     justify-self: center;
     border-radius: 10px;
   }
@@ -11648,8 +11647,7 @@ body.nav-open .floating-scroll-top-btn {
   }
 
   .portal-delivery-img-wrap.is-grid-wrap {
-    min-height: 200px;
-    padding: 8px;
+    padding: 0;
   }
 }
 
