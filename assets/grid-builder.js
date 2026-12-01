@@ -338,7 +338,7 @@
         <div class="kh-gb-workspace">
           <!-- Left / Top: Interactive Editorial Grid Stage -->
           <div class="kh-gb-stage-col">
-            <div class="kh-gb-stage-frame">
+            <div class="kh-gb-stage-frame" id="kh-gb-stage-frame">
               <div class="kh-gb-stage" id="kh-gb-stage" style="aspect-ratio:${initFmt.w} / ${initFmt.h};" aria-label="Interactive photo grid canvas"></div>
             </div>
 
@@ -348,6 +348,7 @@
                 <span class="kh-gb-cell-label" id="kh-gb-cell-label">Box 1</span>
                 <div class="kh-gb-cell-tones" id="kh-gb-cell-tones"></div>
                 <div class="kh-gb-cell-btns">
+                  <button type="button" class="kh-gb-chip-btn" id="kh-gb-swap-cell-btn" disabled>Swap</button>
                   <button type="button" class="kh-gb-chip-btn" id="kh-gb-reset-crop-btn" disabled>Reset Fit</button>
                   <button type="button" class="kh-gb-chip-btn is-danger" id="kh-gb-clear-cell-btn" disabled>Remove</button>
                 </div>
@@ -362,7 +363,7 @@
 
           <!-- Right / Bottom: Format, Templates, Photo Picker & Export -->
           <div class="kh-gb-controls-col">
-            <section class="kh-gb-panel-block">
+            <section class="kh-gb-panel-block kh-gb-layout-block" id="kh-gb-layout-block">
               <div class="kh-gb-block-head">
                 <span class="kh-gb-block-title" id="kh-gb-layout-heading">1. Format &amp; Layout</span>
                 <div class="kh-gb-format-toggle" id="kh-gb-format-toggle" role="group" aria-label="Instagram grid format">
@@ -383,7 +384,12 @@
               </div>
             </section>
 
-            <section class="kh-gb-panel-block kh-gb-picker-block">
+            <div class="kh-gb-sheet-backdrop" id="kh-gb-sheet-backdrop"></div>
+            <section class="kh-gb-panel-block kh-gb-picker-block" id="kh-gb-picker-block">
+              <div class="kh-gb-sheet-header">
+                <span class="kh-gb-sheet-title" id="kh-gb-sheet-title">Pick Photo for Box 1</span>
+                <button type="button" class="kh-gb-sheet-close" id="kh-gb-sheet-close">Done</button>
+              </div>
               <div class="kh-gb-block-head">
                 <span class="kh-gb-block-title">2. Tap a Box, Then Pick Photo</span>
                 <div class="kh-gb-picker-tone-pills" id="kh-gb-picker-tone-pills"></div>
@@ -422,10 +428,15 @@
     document.body.appendChild(modal);
 
     const kickerEl = modal.querySelector("#kh-gb-kicker");
+    const stageFrameEl = modal.querySelector("#kh-gb-stage-frame");
     const stageEl = modal.querySelector("#kh-gb-stage");
     const formatToggleEl = modal.querySelector("#kh-gb-format-toggle");
     const templateStripEl = modal.querySelector("#kh-gb-template-strip");
     const templateTitleEl = modal.querySelector("#kh-gb-template-title");
+    const pickerBlockEl = modal.querySelector("#kh-gb-picker-block");
+    const sheetBackdropEl = modal.querySelector("#kh-gb-sheet-backdrop");
+    const sheetTitleEl = modal.querySelector("#kh-gb-sheet-title");
+    const sheetCloseEl = modal.querySelector("#kh-gb-sheet-close");
     const photoGridEl = modal.querySelector("#kh-gb-photo-grid");
     const lookPillsEl = modal.querySelector("#kh-gb-look-pills");
     const pickerTonePillsEl = modal.querySelector("#kh-gb-picker-tone-pills");
@@ -433,6 +444,7 @@
     const cellTonesEl = modal.querySelector("#kh-gb-cell-tones");
     const zoomSliderEl = modal.querySelector("#kh-gb-zoom-slider");
     const zoomValEl = modal.querySelector("#kh-gb-zoom-val");
+    const swapCellBtn = modal.querySelector("#kh-gb-swap-cell-btn");
     const resetCropBtn = modal.querySelector("#kh-gb-reset-crop-btn");
     const clearCellBtn = modal.querySelector("#kh-gb-clear-cell-btn");
     const downloadBtn = modal.querySelector("#kh-gb-download-btn");
@@ -441,6 +453,34 @@
     const autoFillBtn = modal.querySelector("#kh-gb-autofill-btn");
     const clearAllBtn = modal.querySelector("#kh-gb-clear-all-btn");
     const closeBtn = modal.querySelector("#kh-gb-close-btn");
+
+    function isMobileLayout() {
+      return typeof window !== "undefined" && window.matchMedia && window.matchMedia("(max-width: 820px)").matches;
+    }
+
+    function syncStageSize() {
+      if (!stageFrameEl || !stageEl) return;
+      const availW = stageFrameEl.clientWidth;
+      const availH = stageFrameEl.clientHeight;
+      if (availW <= 0 || availH <= 0) return;
+      const fmt = getActiveFormat();
+      const scale = Math.min(availW / fmt.w, availH / fmt.h);
+      stageEl.style.width = `${Math.max(120, Math.floor(fmt.w * scale))}px`;
+      stageEl.style.height = `${Math.max(160, Math.floor(fmt.h * scale))}px`;
+    }
+
+    function openMobilePicker() {
+      if (!pickerBlockEl) return;
+      if (sheetTitleEl) sheetTitleEl.textContent = `Pick Photo for Box ${selectedCellIndex + 1}`;
+      pickerBlockEl.classList.add("is-sheet-open");
+      if (sheetBackdropEl) sheetBackdropEl.classList.add("is-sheet-open");
+    }
+
+    function closeMobilePicker() {
+      if (!pickerBlockEl) return;
+      pickerBlockEl.classList.remove("is-sheet-open");
+      if (sheetBackdropEl) sheetBackdropEl.classList.remove("is-sheet-open");
+    }
 
     // Collect distinct available tones across all delivered portraits for global picker filter
     const availableToneSet = new Set();
@@ -533,6 +573,7 @@
       }
       stageEl.style.aspectRatio = `${fmt.w} / ${fmt.h}`;
       stageEl.classList.toggle("is-story", fmt.id === "story");
+      syncStageSize();
       if (formatToggleEl) {
         formatToggleEl.querySelectorAll("[data-gb-format]").forEach((btn) => {
           const isMatch = btn.dataset.gbFormat === fmt.id;
@@ -564,6 +605,7 @@
         zoomSliderEl.disabled = false;
         zoomSliderEl.value = String(clamp(slot.zoom || 1, 1, MAX_ZOOM));
         zoomValEl.textContent = `${(slot.zoom || 1).toFixed(2).replace(/\.00$/, ".0")}×`;
+        if (swapCellBtn) swapCellBtn.disabled = false;
         resetCropBtn.disabled = false;
         clearCellBtn.disabled = false;
 
@@ -575,10 +617,11 @@
           cellTonesEl.innerHTML = "";
         }
       } else {
-        cellLabelEl.textContent = `Box ${selectedCellIndex + 1} · Empty (pick a photo)`;
+        cellLabelEl.textContent = `Box ${selectedCellIndex + 1} · Empty (tap box to pick)`;
         zoomSliderEl.disabled = true;
         zoomSliderEl.value = "1";
         zoomValEl.textContent = "1.0×";
+        if (swapCellBtn) swapCellBtn.disabled = false;
         resetCropBtn.disabled = true;
         clearCellBtn.disabled = true;
         cellTonesEl.innerHTML = "";
@@ -719,22 +762,43 @@
         panY: 0
       };
 
-      // Advance smoothly to the next empty cell so filling grids takes one tap per image
-      let nextEmpty = -1;
-      for (let offset = 1; offset <= count; offset++) {
-        const probe = (selectedCellIndex + offset) % count;
-        if (!slotStates[probe] || !slotStates[probe].photo) {
-          nextEmpty = probe;
-          break;
+      if (isMobileLayout()) {
+        // Keep the newly filled box selected on mobile so user can drag/pinch immediately, and close sheet
+        closeMobilePicker();
+      } else {
+        // Advance smoothly to the next empty cell on desktop so filling grids takes one click per image
+        let nextEmpty = -1;
+        for (let offset = 1; offset <= count; offset++) {
+          const probe = (selectedCellIndex + offset) % count;
+          if (!slotStates[probe] || !slotStates[probe].photo) {
+            nextEmpty = probe;
+            break;
+          }
         }
-      }
-      if (nextEmpty !== -1) {
-        selectedCellIndex = nextEmpty;
+        if (nextEmpty !== -1) {
+          selectedCellIndex = nextEmpty;
+        }
       }
 
       setStatus("");
       renderStage();
       renderPhotoPicker();
+    }
+
+    if (sheetCloseEl) {
+      sheetCloseEl.addEventListener("click", closeMobilePicker);
+    }
+    if (sheetBackdropEl) {
+      sheetBackdropEl.addEventListener("click", closeMobilePicker);
+    }
+    if (swapCellBtn) {
+      swapCellBtn.addEventListener("click", () => {
+        if (isMobileLayout()) {
+          openMobilePicker();
+        } else if (pickerBlockEl) {
+          pickerBlockEl.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        }
+      });
     }
 
     // Format switcher (Post 3:4 vs Story 9:16)
@@ -905,6 +969,7 @@
         gestureState = {
           cellIdx,
           mode: (slot && slot.photo) ? "pan" : "tap",
+          wasEmpty: !(slot && slot.photo),
           moved: false,
           startX: e.clientX,
           startY: e.clientY,
@@ -988,6 +1053,9 @@
         gestureState.lastX = remaining.x;
         gestureState.lastY = remaining.y;
       } else if (activePointers.size === 0) {
+        if (gestureState && !gestureState.moved && gestureState.wasEmpty && isMobileLayout()) {
+          openMobilePicker();
+        }
         gestureState = null;
       }
     }
@@ -1022,8 +1090,15 @@
       }
     });
 
-    const onResize = () => requestAnimationFrame(refreshAllCellTransforms);
+    const onResize = () => requestAnimationFrame(() => {
+      syncStageSize();
+      refreshAllCellTransforms();
+    });
     window.addEventListener("resize", onResize);
+    const stageResizeObserver = (typeof ResizeObserver !== "undefined" && stageFrameEl)
+      ? new ResizeObserver(() => onResize())
+      : null;
+    if (stageResizeObserver) stageResizeObserver.observe(stageFrameEl);
 
     async function renderExportCanvasBlob() {
       const fmt = getActiveFormat();
@@ -1122,6 +1197,7 @@
 
     function closeModal() {
       window.removeEventListener("resize", onResize);
+      if (stageResizeObserver) stageResizeObserver.disconnect();
       document.removeEventListener("keydown", onEsc);
       document.body.style.overflow = prevBodyOverflow;
       modal.remove();
@@ -1129,7 +1205,13 @@
     }
 
     function onEsc(e) {
-      if (e.key === "Escape") closeModal();
+      if (e.key === "Escape") {
+        if (pickerBlockEl && pickerBlockEl.classList.contains("is-sheet-open")) {
+          closeMobilePicker();
+        } else {
+          closeModal();
+        }
+      }
     }
 
     closeBtn.addEventListener("click", closeModal);
@@ -1154,5 +1236,9 @@
     renderPickerTonePills();
     renderStage();
     renderPhotoPicker();
+    requestAnimationFrame(() => {
+      syncStageSize();
+      refreshAllCellTransforms();
+    });
   };
 })(typeof window !== "undefined" ? window : globalThis);
