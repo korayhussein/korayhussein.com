@@ -10646,7 +10646,7 @@
                 <div class="portal-delivery-builder-copy">
                   <span class="portal-delivery-builder-kicker">CUSTOM COMPOSITE STUDIO</span>
                   <h3 class="portal-delivery-builder-title">build your own grid</h3>
-                  <p class="portal-delivery-builder-desc">Arrange your delivered portraits into 7 layouts for Instagram Post (3:4) or Story (9:16), drag &amp; pinch to zoom, and download at full Instagram resolution.</p>
+                  <p class="portal-delivery-builder-desc">Arrange your delivered portraits into 11 layouts for Instagram Post (3:4) or Story (9:16), drag &amp; pinch to zoom, and download at full Instagram resolution.</p>
                 </div>
                 <button type="button" class="portal-delivery-btn is-gold portal-delivery-builder-cta" id="delivery-grids-card-builder-btn">
                   &#10022; Open Grid Builder
