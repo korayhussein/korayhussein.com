@@ -58,15 +58,22 @@
     return cells;
   }
 
-  function buildTwoPlusOneCells(W, H, gap) {
-    const yTrack = distributeTrack(H, 2, gap);
-    const topX = distributeTrack(W, 2, gap);
+  /**
+   * Builds a split grid with `topCols` portrait boxes on the top row (`topRatio` of
+   * drawable height) and 1 full-width box on the bottom row, matching uniform `gap`.
+   */
+  function buildTopColsPlusBottomCells(topCols, topRatio, W, H, gap) {
+    const availH = H - gap * 3;
+    const topH = Math.round(availH * topRatio);
+    const bottomH = availH - topH;
+    const topX = distributeTrack(W, topCols, gap);
     const bottomX = distributeTrack(W, 1, gap);
-    return [
-      { x: topX.offsets[0], y: yTrack.offsets[0], w: topX.sizes[0], h: yTrack.sizes[0] },
-      { x: topX.offsets[1], y: yTrack.offsets[0], w: topX.sizes[1], h: yTrack.sizes[0] },
-      { x: bottomX.offsets[0], y: yTrack.offsets[1], w: bottomX.sizes[0], h: yTrack.sizes[1] }
-    ];
+    const cells = [];
+    for (let c = 0; c < topCols; c++) {
+      cells.push({ x: topX.offsets[c], y: gap, w: topX.sizes[c], h: topH });
+    }
+    cells.push({ x: bottomX.offsets[0], y: gap + topH + gap, w: bottomX.sizes[0], h: bottomH });
+    return cells;
   }
 
   const TEMPLATES = [
@@ -80,9 +87,30 @@
     {
       id: "2+1",
       label: "2+1",
-      title: "2 Top + 1 Wide Bottom (3 Photos)",
-      buildCells: (W, H, gap) => buildTwoPlusOneCells(W, H, gap),
+      title: "2 Top + 1 Wide Bottom · Equal Split (3 Photos)",
+      buildCells: (W, H, gap) => buildTopColsPlusBottomCells(2, 0.50, W, H, gap),
       svg: `<svg viewBox="0 0 24 32" aria-hidden="true"><rect x="1" y="1" width="22" height="30" fill="none" stroke="currentColor" stroke-width="1.6"/><line x1="12" y1="1" x2="12" y2="16" stroke="currentColor" stroke-width="1.4"/><line x1="1" y1="16" x2="23" y2="16" stroke="currentColor" stroke-width="1.4"/></svg>`
+    },
+    {
+      id: "2+1-v2",
+      label: "2+1 v2",
+      title: "2 Tall Top + 1 Wide Bottom (3 Photos)",
+      buildCells: (W, H, gap) => buildTopColsPlusBottomCells(2, 0.5814, W, H, gap),
+      svg: `<svg viewBox="0 0 24 32" aria-hidden="true"><rect x="1" y="1" width="22" height="30" fill="none" stroke="currentColor" stroke-width="1.6"/><line x1="12" y1="1" x2="12" y2="18.6" stroke="currentColor" stroke-width="1.4"/><line x1="1" y1="18.6" x2="23" y2="18.6" stroke="currentColor" stroke-width="1.4"/></svg>`
+    },
+    {
+      id: "3+1",
+      label: "3+1",
+      title: "3 Top + 1 Wide Bottom · Equal Split (4 Photos)",
+      buildCells: (W, H, gap) => buildTopColsPlusBottomCells(3, 0.50, W, H, gap),
+      svg: `<svg viewBox="0 0 24 32" aria-hidden="true"><rect x="1" y="1" width="22" height="30" fill="none" stroke="currentColor" stroke-width="1.6"/><line x1="8.3" y1="1" x2="8.3" y2="16" stroke="currentColor" stroke-width="1.2"/><line x1="15.7" y1="1" x2="15.7" y2="16" stroke="currentColor" stroke-width="1.2"/><line x1="1" y1="16" x2="23" y2="16" stroke="currentColor" stroke-width="1.4"/></svg>`
+    },
+    {
+      id: "3+1-v2",
+      label: "3+1 v2",
+      title: "3 Tall Top + 1 Wide Bottom (4 Photos)",
+      buildCells: (W, H, gap) => buildTopColsPlusBottomCells(3, 0.5521, W, H, gap),
+      svg: `<svg viewBox="0 0 24 32" aria-hidden="true"><rect x="1" y="1" width="22" height="30" fill="none" stroke="currentColor" stroke-width="1.6"/><line x1="8.3" y1="1" x2="8.3" y2="17.7" stroke="currentColor" stroke-width="1.2"/><line x1="15.7" y1="1" x2="15.7" y2="17.7" stroke="currentColor" stroke-width="1.2"/><line x1="1" y1="17.7" x2="23" y2="17.7" stroke="currentColor" stroke-width="1.4"/></svg>`
     },
     {
       id: "3x2",
@@ -104,6 +132,13 @@
       title: "4×4 Grid (16 Photos)",
       buildCells: (W, H, gap) => buildRegularGridCells(4, 4, W, H, gap),
       svg: `<svg viewBox="0 0 24 32" aria-hidden="true"><rect x="1" y="1" width="22" height="30" fill="none" stroke="currentColor" stroke-width="1.6"/><line x1="6.5" y1="1" x2="6.5" y2="31" stroke="currentColor" stroke-width="1"/><line x1="12" y1="1" x2="12" y2="31" stroke="currentColor" stroke-width="1"/><line x1="17.5" y1="1" x2="17.5" y2="31" stroke="currentColor" stroke-width="1"/><line x1="1" y1="8.5" x2="23" y2="8.5" stroke="currentColor" stroke-width="1"/><line x1="1" y1="16" x2="23" y2="16" stroke="currentColor" stroke-width="1"/><line x1="1" y1="23.5" x2="23" y2="23.5" stroke="currentColor" stroke-width="1"/></svg>`
+    },
+    {
+      id: "1x2",
+      label: "1×2",
+      title: "1×2 Stacked Pair (2 Photos)",
+      buildCells: (W, H, gap) => buildRegularGridCells(1, 2, W, H, gap),
+      svg: `<svg viewBox="0 0 24 32" aria-hidden="true"><rect x="1" y="1" width="22" height="30" fill="none" stroke="currentColor" stroke-width="1.6"/><line x1="1" y1="16" x2="23" y2="16" stroke="currentColor" stroke-width="1.4"/></svg>`
     },
     {
       id: "1x3",

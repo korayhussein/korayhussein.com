@@ -20377,7 +20377,7 @@ body:has(.portal-shoot-splash) .theme-toggle-btn {
 
 .kh-gb-template-strip {
   display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 6px;
 }
 
@@ -20676,14 +20676,23 @@ body:has(.portal-shoot-splash) .theme-toggle-btn {
   }
 
   .kh-gb-template-strip {
-    grid-template-columns: repeat(7, minmax(0, 1fr));
+    display: flex;
+    flex-wrap: nowrap;
     width: 100%;
     max-width: 100%;
-    overflow: hidden;
-    gap: 4px;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    gap: 5px;
+    padding-bottom: 2px;
+  }
+
+  .kh-gb-template-strip::-webkit-scrollbar {
+    display: none;
   }
 
   .kh-gb-tpl-btn {
+    flex: 0 0 54px;
     padding: 5px 3px;
     gap: 2px;
   }
