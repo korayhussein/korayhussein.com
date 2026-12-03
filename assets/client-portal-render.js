@@ -1830,10 +1830,40 @@
     return isLegacyDemoShoot(s);
   }
 
+  let customShootsMemory = null;
+
+  function compactShootForStorage(shoot) {
+    if (!shoot || typeof shoot !== "object") return shoot;
+    const clean = JSON.parse(JSON.stringify(shoot));
+    delete clean.__prepared;
+    delete clean.__imageByFilename;
+    if (Array.isArray(clean.sections) && clean.sections.length > 0) {
+      delete clean.images;
+    }
+    return clean;
+  }
+
+  function persistCustomShootsLocally(list) {
+    const compacted = (Array.isArray(list) ? list : [])
+      .filter(s => s && typeof s === "object")
+      .map(compactShootForStorage);
+    customShootsMemory = compacted;
+    try {
+      localStorage.setItem(CUSTOM_SHOOTS_KEY, JSON.stringify(compacted));
+    } catch (err) {
+      console.warn("Local gallery cache skipped (storage quota):", err && err.message ? err.message : err);
+    }
+  }
+
   function loadCustomShoots() {
     try {
-      const raw = localStorage.getItem(CUSTOM_SHOOTS_KEY);
-      let list = raw ? JSON.parse(raw) : [];
+      let list = null;
+      if (Array.isArray(customShootsMemory)) {
+        list = JSON.parse(JSON.stringify(customShootsMemory));
+      } else {
+        const raw = localStorage.getItem(CUSTOM_SHOOTS_KEY);
+        list = raw ? JSON.parse(raw) : [];
+      }
       // Only filter out old static demo IDs
       list = list.filter(s => !isLegacyDemoShoot(s));
       const seenIds = new Set();
@@ -1895,7 +1925,9 @@
       const deletedSet = getDeletedShootIds();
       if (deletedSet.has(shoot.id)) {
         deletedSet.delete(shoot.id);
-        localStorage.setItem(DELETED_SHOOTS_KEY, JSON.stringify(Array.from(deletedSet)));
+        try {
+          localStorage.setItem(DELETED_SHOOTS_KEY, JSON.stringify(Array.from(deletedSet)));
+        } catch (e) {}
         unmarkDeletedShootInCloud(shoot.id);
       }
 
@@ -1907,10 +1939,9 @@
       } else {
         list.unshift(shoot);
       }
-      localStorage.setItem(CUSTOM_SHOOTS_KEY, JSON.stringify(list));
+      persistCustomShootsLocally(list);
       cachedShootRef = null;
-      await syncCustomShootToCloud(shoot);
-      return true;
+      return await syncCustomShootToCloud(shoot);
     } catch (e) {
       console.warn("Failed to save custom shoot:", e);
       return false;
@@ -1955,7 +1986,7 @@
           archivedAt: targetArchived ? Date.now() : 0,
           updatedAt: Date.now()
         };
-        localStorage.setItem(CUSTOM_SHOOTS_KEY, JSON.stringify(list));
+        persistCustomShootsLocally(list);
         await syncCustomShootToCloud(list[idx]);
       } else {
         const shootObj = getShootById(shootId);
@@ -1989,12 +2020,14 @@
     try {
       let list = loadCustomShoots();
       list = list.filter(s => s.id !== shootId);
-      localStorage.setItem(CUSTOM_SHOOTS_KEY, JSON.stringify(list));
+      persistCustomShootsLocally(list);
       cachedShootRef = null;
 
       const deletedSet = getDeletedShootIds();
       deletedSet.add(shootId);
-      localStorage.setItem(DELETED_SHOOTS_KEY, JSON.stringify(Array.from(deletedSet)));
+      try {
+        localStorage.setItem(DELETED_SHOOTS_KEY, JSON.stringify(Array.from(deletedSet)));
+      } catch (e) {}
 
       // Delete from Firestore Cloud as well so it never resurrects on refresh
       fetch(getFirestoreShootDocUrl(shootId), {
@@ -2088,21 +2121,23 @@
 
   async function syncCustomShootToCloud(shoot) {
     try {
-      const cleanShoot = JSON.parse(JSON.stringify(shoot));
-      delete cleanShoot.__prepared;
+      const cleanShoot = compactShootForStorage(shoot);
 
       // Sanitize coverImage: prevent base64 blobs or temporary blob URLs from bloating Firestore
       if (cleanShoot.coverImage) {
         cleanShoot.coverImage = upgradeLegacyGdriveUrl(cleanShoot.coverImage);
       }
       if (!cleanShoot.coverImage || cleanShoot.coverImage.startsWith("blob:") || cleanShoot.coverImage.startsWith("blobKey:") || cleanShoot.coverImage.startsWith("data:") || cleanShoot.coverImage === "photos/sets/bree/001_hero.jpg") {
+        const firstImgObj = (cleanShoot.sections && cleanShoot.sections[0] && cleanShoot.sections[0].images && cleanShoot.sections[0].images[0])
+          || (cleanShoot.images && cleanShoot.images[0])
+          || null;
         if (cleanShoot.digitalsHeroFileId) {
           cleanShoot.coverImage = gdriveDeliveryUrl(`fileId=${encodeURIComponent(cleanShoot.digitalsHeroFileId)}&sz=w1200`);
         } else if (cleanShoot.deliveryHeroFileId) {
           cleanShoot.coverImage = gdriveDeliveryUrl(`fileId=${encodeURIComponent(cleanShoot.deliveryHeroFileId)}&sz=w1200`);
-        } else if (cleanShoot.images && cleanShoot.images[0]) {
+        } else if (firstImgObj) {
           const tone = cleanShoot.coverTone || "colour";
-          const coverFn = cleanShoot.coverFilename || cleanShoot.images[0].filename || "Asha-001.jpg";
+          const coverFn = cleanShoot.coverFilename || firstImgObj.filename || "Asha-001.jpg";
           cleanShoot.coverImage = `proofs/test-client/${tone}/${coverFn}`;
         } else {
           cleanShoot.coverImage = "photos/splash/Bree Splash.jpg";
@@ -2120,14 +2155,65 @@
           metadataJson: { stringValue: JSON.stringify(cleanShoot) }
         }
       };
-      await fetch(getFirestoreShootDocUrl(cleanShoot.id), {
+      const reqUrl = getFirestoreShootDocUrl(cleanShoot.id);
+      const reqOpts = {
         method: "PATCH",
+        cache: "no-store",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(docBody)
-      });
+      };
+      let res = await fetch(reqUrl, reqOpts);
+      if (res.ok) return true;
+
+      let errBody = "";
+      try { errBody = await res.text(); } catch (e) {}
+      console.warn("Firestore shoot PATCH failed:", res.status, errBody);
+
+      await new Promise(r => setTimeout(r, 600));
+      res = await fetch(reqUrl, reqOpts);
+      if (!res.ok) {
+        let retryBody = "";
+        try { retryBody = await res.text(); } catch (e) {}
+        console.warn("Firestore shoot PATCH retry failed:", res.status, retryBody);
+        return false;
+      }
+      return true;
     } catch (e) {
       console.warn("Error syncing custom shoot to cloud:", e);
+      return false;
     }
+  }
+
+  function normalizeCloudShootMeta(shootMeta, deletedSet, archivedSet) {
+    if (!shootMeta || !shootMeta.id) return null;
+    delete shootMeta.__prepared;
+    if (isLegacyDemoShoot(shootMeta) || (deletedSet && deletedSet.has(shootMeta.id))) {
+      return null;
+    }
+    if (archivedSet) {
+      if (shootMeta.isArchived) archivedSet.add(shootMeta.id);
+      else archivedSet.delete(shootMeta.id);
+    }
+    if (shootMeta.coverImage) {
+      shootMeta.coverImage = upgradeLegacyGdriveUrl(shootMeta.coverImage);
+    }
+    if (!shootMeta.coverImage || shootMeta.coverImage.startsWith("blob:") || shootMeta.coverImage.startsWith("blobKey:") || shootMeta.coverImage === "photos/sets/bree/001_hero.jpg") {
+      const firstImgObj = (shootMeta.sections && shootMeta.sections[0] && shootMeta.sections[0].images && shootMeta.sections[0].images[0])
+        || (shootMeta.images && shootMeta.images[0])
+        || null;
+      if (shootMeta.digitalsHeroFileId) {
+        shootMeta.coverImage = gdriveDeliveryUrl(`fileId=${encodeURIComponent(shootMeta.digitalsHeroFileId)}&sz=w1200`);
+      } else if (shootMeta.deliveryHeroFileId) {
+        shootMeta.coverImage = gdriveDeliveryUrl(`fileId=${encodeURIComponent(shootMeta.deliveryHeroFileId)}&sz=w1200`);
+      } else if (firstImgObj) {
+        const tone = shootMeta.coverTone || "colour";
+        const coverFn = shootMeta.coverFilename || firstImgObj.filename || "Asha-001.jpg";
+        shootMeta.coverImage = `proofs/test-client/${tone}/${coverFn}`;
+      } else {
+        shootMeta.coverImage = "photos/splash/Bree Splash.jpg";
+      }
+    }
+    return shootMeta;
   }
 
   // Fetch all custom client galleries from Firebase Cloud (Cross-device desktop <-> mobile sync)
@@ -2139,7 +2225,7 @@
       let pageToken = "";
       do {
         const url = `${getFirestoreShootDocUrl()}&pageSize=50${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ""}`;
-        const res = await fetch(url);
+        const res = await fetch(url, { cache: "no-store" });
         if (!res.ok) break;
         const data = await res.json();
         if (data && Array.isArray(data.documents)) {
@@ -2160,53 +2246,54 @@
         const metaStr = f.metadataJson ? f.metadataJson.stringValue : "";
         if (!metaStr) return;
         try {
-          const shootMeta = JSON.parse(metaStr);
-          if (shootMeta && shootMeta.id) {
-            delete shootMeta.__prepared;
-
-            // Reject legacy test shoots and deleted shoots
-            if (isLegacyDemoShoot(shootMeta) || deletedSet.has(shootMeta.id)) {
-              return;
-            }
-
-            if (shootMeta.isArchived) {
-              archivedSet.add(shootMeta.id);
-            } else {
-              archivedSet.delete(shootMeta.id);
-            }
-
-            // Ensure cover image isn't a dead device-local blob: URL or placeholder
-            if (shootMeta.coverImage) {
-              shootMeta.coverImage = upgradeLegacyGdriveUrl(shootMeta.coverImage);
-            }
-            if (!shootMeta.coverImage || shootMeta.coverImage.startsWith("blob:") || shootMeta.coverImage.startsWith("blobKey:") || shootMeta.coverImage === "photos/sets/bree/001_hero.jpg") {
-              if (shootMeta.digitalsHeroFileId) {
-                shootMeta.coverImage = gdriveDeliveryUrl(`fileId=${encodeURIComponent(shootMeta.digitalsHeroFileId)}&sz=w1200`);
-              } else if (shootMeta.deliveryHeroFileId) {
-                shootMeta.coverImage = gdriveDeliveryUrl(`fileId=${encodeURIComponent(shootMeta.deliveryHeroFileId)}&sz=w1200`);
-              } else if (shootMeta.images && shootMeta.images[0]) {
-                const tone = shootMeta.coverTone || "colour";
-                const coverFn = shootMeta.coverFilename || shootMeta.images[0].filename || "Asha-001.jpg";
-                shootMeta.coverImage = `proofs/test-client/${tone}/${coverFn}`;
-              } else {
-                shootMeta.coverImage = "photos/splash/Bree Splash.jpg";
-              }
-            }
-
-            cloudList.push(shootMeta);
-          }
+          const parsed = JSON.parse(metaStr);
+          const shootMeta = normalizeCloudShootMeta(parsed, deletedSet, archivedSet);
+          if (shootMeta) cloudList.push(shootMeta);
         } catch (e) {}
       });
 
       // The cloud is the single source of truth across all devices
-      localStorage.setItem(CUSTOM_SHOOTS_KEY, JSON.stringify(cloudList));
-      localStorage.setItem(ARCHIVED_SHOOTS_KEY, JSON.stringify(Array.from(archivedSet)));
+      persistCustomShootsLocally(cloudList);
+      try {
+        localStorage.setItem(ARCHIVED_SHOOTS_KEY, JSON.stringify(Array.from(archivedSet)));
+      } catch (e) {}
       cachedShootRef = null;
       if (typeof onUpdated === "function") {
         onUpdated();
       }
     } catch (e) {
       console.warn("Cloud custom galleries sync error:", e);
+    }
+  }
+
+  async function fetchSingleShootFromCloud(shootId) {
+    if (!shootId) return null;
+    try {
+      const res = await fetch(getFirestoreShootDocUrl(shootId), { cache: "no-store" });
+      if (!res.ok) return null;
+      const doc = await res.json();
+      const metaStr = doc && doc.fields && doc.fields.metadataJson ? doc.fields.metadataJson.stringValue : "";
+      if (!metaStr) return null;
+      const deletedSet = getDeletedShootIds();
+      const archivedSet = getArchivedShootIds();
+      const shootMeta = normalizeCloudShootMeta(JSON.parse(metaStr), deletedSet, archivedSet);
+      if (!shootMeta) return null;
+
+      const list = loadCustomShoots();
+      const existingIdx = list.findIndex(s => s && s.id === shootMeta.id);
+      if (existingIdx >= 0) {
+        list[existingIdx] = shootMeta;
+      } else {
+        list.unshift(shootMeta);
+      }
+      persistCustomShootsLocally(list);
+      try {
+        localStorage.setItem(ARCHIVED_SHOOTS_KEY, JSON.stringify(Array.from(archivedSet)));
+      } catch (e) {}
+      cachedShootRef = null;
+      return prepareShootData(shootMeta);
+    } catch (e) {
+      return null;
     }
   }
 
@@ -2927,6 +3014,9 @@
         renderLandingScreen(container);
         return;
       }
+      if (paramShootId) {
+        await fetchSingleShootFromCloud(paramShootId).catch(() => null);
+      }
       await renderGalleryBuilderPage(container, paramShootId);
       return;
     }
@@ -2939,6 +3029,14 @@
     }
 
     let shoot = activeShootId ? getShootById(activeShootId) : null;
+    if ((subRoute === "delivery" || subRoute === "digitals") && (paramShootId || activeShootId)) {
+      const targetId = paramShootId || activeShootId;
+      const freshShoot = await fetchSingleShootFromCloud(targetId).catch(() => null);
+      if (freshShoot) {
+        shoot = freshShoot;
+        activeShootId = shoot.id;
+      }
+    }
     if (!shoot && (paramShootId || activeShootId)) {
       const targetId = paramShootId || activeShootId;
       try {
@@ -5959,7 +6057,41 @@
           const draftId = (builderState.editShootId || (builderState.clientName || "shoot").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-"));
           const draftCode = (builderState.accessCode || "ACCESS").trim().toUpperCase();
           builderSendReadyBtn.disabled = true;
-          builderSendReadyBtn.textContent = "Sending...";
+
+          if (isEditMode && existingShoot) {
+            builderSendReadyBtn.textContent = "Saving & Sending...";
+            existingShoot.deliveryDriveUrl = (builderState.deliveryDriveUrl || "").trim();
+            existingShoot.deliveryFolderId = folderIdCheck;
+            existingShoot.deliveryHeading = (builderState.deliveryHeading || "").trim();
+            existingShoot.deliveryHeroFileId = (builderState.deliveryHeroFileId || "").trim();
+            existingShoot.deliveryReady = true;
+            builderState.deliveryReady = true;
+            if (deliveryReadyInput) deliveryReadyInput.checked = true;
+            existingShoot.deliveryLookMode = builderState.deliveryLookMode === "staged" ? "staged" : "all";
+            existingShoot.deliveryLiveLooks = [...new Set((builderState.deliveryLiveLooks || []).map(id => String(id || "").trim().toLowerCase()).filter(Boolean))];
+            existingShoot.deliveryKnownLooks = [...(builderState.deliveryKnownLooks || [])];
+            existingShoot.deliveryLookNames = { ...(builderState.deliveryLookNames || {}) };
+            existingShoot.deliveryCacheBust = Date.now();
+            existingShoot.clientNotifyEmail = emailTarget;
+            existingShoot.deliveryEmailSubject = (builderState.deliveryEmailSubject || "").trim();
+            existingShoot.deliveryEmailHeading = (builderState.deliveryEmailHeading || "").trim();
+            existingShoot.deliveryEmailBody = (builderState.deliveryEmailBody || "").trim();
+            existingShoot.deliveryEmailFooter = (builderState.deliveryEmailFooter || "").trim();
+            existingShoot.updatedAt = Date.now();
+
+            const saved = await saveCustomShoot(existingShoot);
+            if (!saved) {
+              builderSendReadyBtn.disabled = false;
+              builderSendReadyBtn.textContent = "Send Ready Email Now";
+              if (builderNotifyStatus) builderNotifyStatus.textContent = "Could not save shoot to cloud. Please check your connection and try again before emailing.";
+              return;
+            }
+            clearDeliveryCatalogCacheForFolder(folderIdCheck);
+            saveClientNotifyEmail(existingShoot.id, emailTarget);
+          } else {
+            builderSendReadyBtn.textContent = "Sending...";
+          }
+
           const res = await sendClientDeliveryReadyEmail({
             id: draftId,
             clientName: (builderState.clientName || "").trim() || "Client",
@@ -6942,7 +7074,13 @@
         }
       }
 
-      await saveCustomShoot(updatedShoot);
+      const cloudOk = await saveCustomShoot(updatedShoot);
+      if (!cloudOk) {
+        submitBtn.disabled = false;
+        submitBtn.textContent = builderState.isEditMode ? "Save Changes & Update Gallery" : "Publish & Launch Gallery";
+        alert("Warning: Saved on this device, but syncing to the cloud failed. Please check your internet connection and click Save again so your client can see it on mobile.");
+        return;
+      }
       if (deliveryFolderId) clearDeliveryCatalogCacheForFolder(deliveryFolderId);
       resetShootToneViewState(updatedShoot.id, true);
       try {
@@ -9871,11 +10009,11 @@
     }
 
     const isDigitalsMode = collectionMode === "digitals";
-    const driveUrlRaw = isDigitalsMode ? (shoot.digitalsDriveUrl || "") : (shoot.deliveryDriveUrl || "");
-    const folderId = isDigitalsMode
+    let driveUrlRaw = isDigitalsMode ? (shoot.digitalsDriveUrl || "") : (shoot.deliveryDriveUrl || "");
+    let folderId = isDigitalsMode
       ? (shoot.digitalsFolderId || extractDriveFolderId(driveUrlRaw))
       : (shoot.deliveryFolderId || extractDriveFolderId(driveUrlRaw));
-    const folderUrl = folderId ? `https://drive.google.com/drive/folders/${folderId}` : driveUrlRaw;
+    let folderUrl = folderId ? `https://drive.google.com/drive/folders/${folderId}` : driveUrlRaw;
     const safeSlugName = (shoot.clientName || (isDigitalsMode ? "digitals" : "final-edits")).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
     const hasProofs = Boolean(shoot.images && shoot.images.length > 0);
     const hasDelivery = hasShootDelivery(shoot);
@@ -9973,6 +10111,18 @@
     }
 
     const contentRoot = container.querySelector("#delivery-content-root");
+
+    if (!folderId && shoot && shoot.id && shoot.isCustom) {
+      const refreshed = await fetchSingleShootFromCloud(shoot.id).catch(() => null);
+      if (refreshed) {
+        shoot = refreshed;
+        driveUrlRaw = isDigitalsMode ? (shoot.digitalsDriveUrl || "") : (shoot.deliveryDriveUrl || "");
+        folderId = isDigitalsMode
+          ? (shoot.digitalsFolderId || extractDriveFolderId(driveUrlRaw))
+          : (shoot.deliveryFolderId || extractDriveFolderId(driveUrlRaw));
+        folderUrl = folderId ? `https://drive.google.com/drive/folders/${folderId}` : driveUrlRaw;
+      }
+    }
 
     if (!folderId) {
       contentRoot.innerHTML = `
