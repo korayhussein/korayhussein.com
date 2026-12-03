@@ -226,8 +226,8 @@ function buildDeliveryCatalog(folderId, collectedFiles, mode = "delivery", selfO
       filename: file.filename,
       toneKey: effectiveTone.key,
       toneLabel: effectiveTone.label,
-      previewUrl: `${cleanOrigin}/?fileId=${encodeURIComponent(file.fileId)}&sz=w1200`,
-      fullPreviewUrl: `${cleanOrigin}/?fileId=${encodeURIComponent(file.fileId)}&sz=w2000`,
+      previewUrl: `${cleanOrigin}/?fileId=${encodeURIComponent(file.fileId)}&sz=w720`,
+      fullPreviewUrl: `${cleanOrigin}/?fileId=${encodeURIComponent(file.fileId)}&sz=w1600`,
       originalUrl: proxyOriginalUrl,
       downloadUrl: proxyOriginalUrl
     };
@@ -353,60 +353,20 @@ function sendJson(status, data, cacheControl) {
   });
 }
 
-async function handleProxyImage(requestMethod, fileId, rawSz, isOriginal) {
-  if (!/^[a-zA-Z0-9_-]{10,80}$/.test(fileId)) {
-    return sendJson(400, { error: "Invalid fileId" });
-  }
-  const szMatch = String(rawSz || "w2000").match(/^w(\d{3,4})$/i);
-  const clampedW = szMatch ? Math.min(4096, Math.max(400, parseInt(szMatch[1], 10))) : 2000;
-  const originalUrl = `https://drive.usercontent.google.com/download?id=${encodeURIComponent(fileId)}&export=download&confirm=t`;
-  const upstreamUrl = isOriginal
-    ? originalUrl
-    : `https://drive.google.com/thumbnail?id=${encodeURIComponent(fileId)}&sz=w${clampedW}`;
+const R2_THUMB_PUBLIC_BASE = "https://pub-c64c2ecfb504495cb6e4b8d1dde437c0.r2.dev";
+const VERCEL_THUMB_ORIGIN = "https://korayhussein.com";
 
-  const fetchHeaders = {
-    "User-Agent": "Mozilla/5.0 (compatible; KorayHusseinGallery/1.0)"
-  };
-  const fetchOpts = {
-    redirect: "follow",
-    headers: fetchHeaders
-  };
-  if (!isOriginal) {
-    fetchOpts.cf = {
-      cacheEverything: true,
-      cacheTtlByStatus: { "200-299": 86400, "400-599": 0 }
-    };
-  }
-
-  let upstream = await fetch(upstreamUrl, fetchOpts);
-  let usedOriginalFallback = false;
-  const upstreamType = upstream.headers.get("content-type") || "";
-  if (!isOriginal && (!upstream.ok || /^text\/html/i.test(upstreamType))) {
-    if (upstream.body && upstream.body.cancel) await upstream.body.cancel();
-    const fallbackRes = await fetch(originalUrl, { redirect: "follow", headers: fetchHeaders });
-    const fallbackType = fallbackRes.headers.get("content-type") || "";
-    if (!fallbackRes.ok || /^text\/html/i.test(fallbackType)) {
-      if (fallbackRes.body && fallbackRes.body.cancel) await fallbackRes.body.cancel();
-      return sendJson(fallbackRes.status || upstream.status || 404, { error: "Failed to fetch image from Google Drive" });
-    }
-    upstream = fallbackRes;
-    usedOriginalFallback = true;
-  } else if (!upstream.ok) {
-    return sendJson(upstream.status, { error: "Failed to fetch image from Google Drive" });
-  }
-
+function buildProxyImageResponse(requestMethod, upstream, cacheControl, thumbSource, isOriginal) {
   const contentType = upstream.headers.get("content-type") || "image/jpeg";
   const contentLength = upstream.headers.get("content-length");
   const contentDisposition = upstream.headers.get("content-disposition");
-  const cacheControl = isOriginal
-    ? "private, max-age=3600, no-transform"
-    : (usedOriginalFallback ? "public, max-age=3600" : "public, max-age=86400, s-maxage=86400");
 
   const responseHeaders = {
     "Content-Type": contentType,
     "Access-Control-Allow-Origin": "*",
     "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
-    "Cache-Control": cacheControl
+    "Cache-Control": cacheControl,
+    "X-Thumb-Source": thumbSource
   };
   if (contentLength) responseHeaders["Content-Length"] = contentLength;
   if (contentDisposition && isOriginal) {
@@ -414,7 +374,7 @@ async function handleProxyImage(requestMethod, fileId, rawSz, isOriginal) {
   }
 
   if (requestMethod === "HEAD") {
-    if (upstream.body && upstream.body.cancel) await upstream.body.cancel();
+    if (upstream.body && upstream.body.cancel) upstream.body.cancel();
     return new Response(null, { status: 200, headers: responseHeaders });
   }
 
@@ -422,6 +382,82 @@ async function handleProxyImage(requestMethod, fileId, rawSz, isOriginal) {
     status: 200,
     headers: responseHeaders
   });
+}
+
+async function handleProxyImage(requestMethod, fileId, rawSz, isOriginal) {
+  if (!/^[a-zA-Z0-9_-]{10,80}$/.test(fileId)) {
+    return sendJson(400, { error: "Invalid fileId" });
+  }
+  const szMatch = String(rawSz || "w1600").match(/^w(\d{3,4})$/i);
+  const clampedW = szMatch ? Math.min(4096, Math.max(400, parseInt(szMatch[1], 10))) : 1600;
+  const bucketW = clampedW <= 800 ? 720 : (clampedW <= 1300 ? 1200 : 1600);
+  const originalUrl = `https://drive.usercontent.google.com/download?id=${encodeURIComponent(fileId)}&export=download&confirm=t`;
+  const fetchHeaders = {
+    "User-Agent": "Mozilla/5.0 (compatible; KorayHusseinGallery/1.0)"
+  };
+
+  if (isOriginal) {
+    const upstream = await fetch(originalUrl, { redirect: "follow", headers: fetchHeaders });
+    const upstreamType = upstream.headers.get("content-type") || "";
+    if (!upstream.ok || /^text\/html/i.test(upstreamType)) {
+      if (upstream.body && upstream.body.cancel) await upstream.body.cancel();
+      return sendJson(upstream.status || 404, { error: "Failed to fetch image from Google Drive" });
+    }
+    return buildProxyImageResponse(requestMethod, upstream, "private, max-age=3600, no-transform", "gdrive-original", true);
+  }
+
+  // Tier 1: Permanent R2 cache hit (~40ms global CDN)
+  try {
+    const r2Url = `${R2_THUMB_PUBLIC_BASE}/_delivery_thumbs/${encodeURIComponent(fileId)}_w${bucketW}.jpg`;
+    const r2Res = await fetch(r2Url, {
+      method: requestMethod === "HEAD" ? "HEAD" : "GET",
+      cf: {
+        cacheEverything: true,
+        cacheTtlByStatus: { "200-299": 31536000, "400-599": 0 }
+      }
+    });
+    const r2Type = r2Res.headers.get("content-type") || "";
+    if (r2Res.ok && r2Type.startsWith("image/")) {
+      return buildProxyImageResponse(requestMethod, r2Res, "public, max-age=31536000, immutable", "r2-cache", false);
+    }
+    if (r2Res.body && r2Res.body.cancel) await r2Res.body.cancel();
+  } catch (e) {}
+
+  // Tier 2: Fast native Google Drive thumbnail (< 50 MB masters)
+  const gdriveThumbUrl = `https://drive.google.com/thumbnail?id=${encodeURIComponent(fileId)}&sz=w${bucketW}`;
+  let upstream = await fetch(gdriveThumbUrl, {
+    redirect: "follow",
+    headers: fetchHeaders,
+    cf: {
+      cacheEverything: true,
+      cacheTtlByStatus: { "200-299": 604800, "400-599": 0 }
+    }
+  });
+  let upstreamType = upstream.headers.get("content-type") || "";
+  if (upstream.ok && !/^text\/html/i.test(upstreamType)) {
+    return buildProxyImageResponse(requestMethod, upstream, "public, max-age=604800, s-maxage=604800", "gdrive-thumb", false);
+  }
+  if (upstream.body && upstream.body.cancel) await upstream.body.cancel();
+
+  // Tier 3: On-demand sharp resizer + permanent R2 cache (> 50 MB masters where Drive returns 404)
+  try {
+    const sharpUrl = `${VERCEL_THUMB_ORIGIN}/api/delivery-thumb?fileId=${encodeURIComponent(fileId)}&w=${bucketW}`;
+    const thumbRes = await fetch(sharpUrl, { redirect: "follow", headers: fetchHeaders });
+    const thumbType = thumbRes.headers.get("content-type") || "";
+    if (thumbRes.ok && thumbType.startsWith("image/")) {
+      return buildProxyImageResponse(requestMethod, thumbRes, "public, max-age=31536000, immutable", "sharp-r2", false);
+    }
+    if (thumbRes.body && thumbRes.body.cancel) await thumbRes.body.cancel();
+  } catch (e) {}
+
+  // Tier 4: Graceful fallback to original stream if resizer is unavailable
+  const fallbackRes = await fetch(originalUrl, { redirect: "follow", headers: fetchHeaders });
+  const fallbackType = fallbackRes.headers.get("content-type") || "";
+  if (!fallbackRes.ok || /^text\/html/i.test(fallbackType)) {
+    if (fallbackRes.body && fallbackRes.body.cancel) await fallbackRes.body.cancel();
+    return sendJson(fallbackRes.status || upstream.status || 404, { error: "Failed to fetch image from Google Drive" });
+  }
+  return buildProxyImageResponse(requestMethod, fallbackRes, "public, max-age=3600", "gdrive-original", false);
 }
 
 export default {

@@ -1,0 +1,3 @@
+name = "koray-gdrive-delivery"
+main = "gdrive-delivery-worker.js"
+compatibility_date = "2025-11-01"

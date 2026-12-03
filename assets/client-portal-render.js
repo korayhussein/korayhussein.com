@@ -1712,10 +1712,10 @@
 
     // 5. Google Drive hero portrait fallback for Digitals-only / Final-Delivery-only shoots (0 proofs)
     if (shoot.digitalsHeroFileId) {
-      return gdriveDeliveryUrl(`fileId=${encodeURIComponent(shoot.digitalsHeroFileId)}&sz=w1200`);
+      return gdriveDeliveryUrl(`fileId=${encodeURIComponent(shoot.digitalsHeroFileId)}&sz=w720`);
     }
     if (shoot.deliveryHeroFileId) {
-      return gdriveDeliveryUrl(`fileId=${encodeURIComponent(shoot.deliveryHeroFileId)}&sz=w1200`);
+      return gdriveDeliveryUrl(`fileId=${encodeURIComponent(shoot.deliveryHeroFileId)}&sz=w720`);
     }
     if (!shoot.images || shoot.images.length === 0) {
       return "photos/splash/Bree Splash.jpg";
@@ -2132,9 +2132,9 @@
           || (cleanShoot.images && cleanShoot.images[0])
           || null;
         if (cleanShoot.digitalsHeroFileId) {
-          cleanShoot.coverImage = gdriveDeliveryUrl(`fileId=${encodeURIComponent(cleanShoot.digitalsHeroFileId)}&sz=w1200`);
+          cleanShoot.coverImage = gdriveDeliveryUrl(`fileId=${encodeURIComponent(cleanShoot.digitalsHeroFileId)}&sz=w720`);
         } else if (cleanShoot.deliveryHeroFileId) {
-          cleanShoot.coverImage = gdriveDeliveryUrl(`fileId=${encodeURIComponent(cleanShoot.deliveryHeroFileId)}&sz=w1200`);
+          cleanShoot.coverImage = gdriveDeliveryUrl(`fileId=${encodeURIComponent(cleanShoot.deliveryHeroFileId)}&sz=w720`);
         } else if (firstImgObj) {
           const tone = cleanShoot.coverTone || "colour";
           const coverFn = cleanShoot.coverFilename || firstImgObj.filename || "Asha-001.jpg";
@@ -2202,9 +2202,9 @@
         || (shootMeta.images && shootMeta.images[0])
         || null;
       if (shootMeta.digitalsHeroFileId) {
-        shootMeta.coverImage = gdriveDeliveryUrl(`fileId=${encodeURIComponent(shootMeta.digitalsHeroFileId)}&sz=w1200`);
+        shootMeta.coverImage = gdriveDeliveryUrl(`fileId=${encodeURIComponent(shootMeta.digitalsHeroFileId)}&sz=w720`);
       } else if (shootMeta.deliveryHeroFileId) {
-        shootMeta.coverImage = gdriveDeliveryUrl(`fileId=${encodeURIComponent(shootMeta.deliveryHeroFileId)}&sz=w1200`);
+        shootMeta.coverImage = gdriveDeliveryUrl(`fileId=${encodeURIComponent(shootMeta.deliveryHeroFileId)}&sz=w720`);
       } else if (firstImgObj) {
         const tone = shootMeta.coverTone || "colour";
         const coverFn = shootMeta.coverFilename || firstImgObj.filename || "Asha-001.jpg";
@@ -6990,7 +6990,7 @@
                 if (firstDriveFileId) break;
               }
               if (firstDriveFileId) {
-                firstCover = gdriveDeliveryUrl(`fileId=${encodeURIComponent(firstDriveFileId)}&sz=w1200`);
+                firstCover = gdriveDeliveryUrl(`fileId=${encodeURIComponent(firstDriveFileId)}&sz=w720`);
                 if (digitalsFolderId && !builderState.digitalsHeroFileId) {
                   builderState.digitalsHeroFileId = firstDriveFileId;
                 } else if (deliveryFolderId && !builderState.deliveryHeroFileId) {
@@ -10238,7 +10238,7 @@
           shoot.digitalsHeading = customHeading.trim();
           shoot.digitalsHeroFileId = customHeroFileId.trim();
           if (!hasProofs && customHeroFileId.trim()) {
-            shoot.coverImage = gdriveDeliveryUrl(`fileId=${encodeURIComponent(customHeroFileId.trim())}&sz=w1200`);
+            shoot.coverImage = gdriveDeliveryUrl(`fileId=${encodeURIComponent(customHeroFileId.trim())}&sz=w720`);
           }
         } else {
           shoot.deliveryHeading = customHeading.trim();
@@ -10736,7 +10736,7 @@
 
           ${heroItem ? `
             <div class="portal-delivery-hero-media" id="delivery-hero-media-trigger" title="Click to view full screen">
-              <img id="delivery-hero-img" src="${escapeHtml(withDeliveryImgCb(heroItem.fullPreviewUrl || heroItem.previewUrl))}" alt="${escapeHtml(customHeading || fallbackHeading)}" class="portal-delivery-hero-img" loading="eager" decoding="async">
+              <img id="delivery-hero-img" src="${escapeHtml(withDeliveryImgCb(heroItem.fullPreviewUrl || heroItem.previewUrl))}" alt="${escapeHtml(customHeading || fallbackHeading)}" class="portal-delivery-hero-img" loading="eager" fetchpriority="high" decoding="async">
               <span class="portal-delivery-hero-caption" id="delivery-hero-caption">${escapeHtml((isDigitalsMode && catalog.looks.length <= 1) ? heroItem.title : `${heroItem.lookTitle} · ${heroItem.title}`)}</span>
             </div>
           ` : ""}

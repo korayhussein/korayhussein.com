@@ -1,5 +1,10 @@
 {
   "version": 2,
+  "functions": {
+    "api/delivery-thumb.js": {
+      "maxDuration": 60
+    }
+  },
   "rewrites": [
     {
       "source": "/.netlify/functions/send-email",
