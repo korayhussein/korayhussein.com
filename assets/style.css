@@ -10692,6 +10692,138 @@ body.nav-open .floating-scroll-top-btn {
   gap: 10px;
 }
 
+.portal-save-choice-box {
+  width: min(460px, 92vw);
+}
+
+.portal-save-choice-meta {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+[data-theme="light"] .portal-save-choice-meta {
+  border-color: rgba(20, 20, 20, 0.1);
+  background: rgba(20, 20, 20, 0.03);
+}
+
+.portal-save-choice-thumb {
+  width: 44px;
+  height: 56px;
+  object-fit: cover;
+  border-radius: 6px;
+  flex-shrink: 0;
+  background: rgba(0, 0, 0, 0.2);
+}
+
+.portal-save-choice-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.portal-save-choice-fn {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.portal-save-choice-ctx {
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.portal-save-choice-options {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.portal-save-choice-btn {
+  width: 100%;
+  text-align: left;
+  padding: 13px 15px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  transition: border-color 0.18s ease, background-color 0.18s ease, opacity 0.18s ease;
+}
+
+.portal-save-choice-btn:hover:not(:disabled) {
+  border-color: rgba(223, 196, 155, 0.65);
+  background: rgba(223, 196, 155, 0.1);
+}
+
+.portal-save-choice-btn.is-gold-choice {
+  border-color: rgba(223, 196, 155, 0.52);
+  background: rgba(223, 196, 155, 0.12);
+}
+
+.portal-save-choice-btn.is-gold-choice:hover:not(:disabled) {
+  border-color: #dfc49b;
+  background: rgba(223, 196, 155, 0.2);
+}
+
+[data-theme="light"] .portal-save-choice-btn {
+  background: rgba(20, 20, 20, 0.03);
+}
+
+[data-theme="light"] .portal-save-choice-btn:hover:not(:disabled) {
+  border-color: rgba(140, 107, 54, 0.58);
+  background: rgba(140, 107, 54, 0.08);
+}
+
+[data-theme="light"] .portal-save-choice-btn.is-gold-choice {
+  border-color: rgba(140, 107, 54, 0.45);
+  background: rgba(140, 107, 54, 0.1);
+}
+
+[data-theme="light"] .portal-save-choice-btn.is-gold-choice:hover:not(:disabled) {
+  border-color: #8c6b36;
+  background: rgba(140, 107, 54, 0.16);
+}
+
+.portal-save-choice-btn:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.portal-save-choice-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.3;
+}
+
+.portal-save-choice-sub {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-muted);
+}
+
+.portal-save-choice-error {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: #f87171;
+}
+
+[data-theme="light"] .portal-save-choice-error {
+  color: #b91c1c;
+}
+
 /* Look Chapter Jump Navigation */
 .portal-delivery-filter-bar {
   display: flex;

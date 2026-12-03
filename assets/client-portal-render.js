@@ -10457,12 +10457,43 @@
       }
     }
 
-    async function handleCameraRollSave(downloadItems, btnEl, label) {
-      if (!downloadItems || downloadItems.length === 0) return;
+    async function handleCameraRollSave(downloadItems, btnEl, label, options = {}) {
+      if (!downloadItems || downloadItems.length === 0) return false;
+      const resolutionMode = (options && options.resolutionMode) || "auto";
       const useShare = supportsNativePhotoShare();
+
+      const resolveItemsForMode = (items, isMobileShare) => {
+        if (resolutionMode === "high-res") {
+          return items.map(item => !item.fileId ? item : ({
+            ...item,
+            url: gdriveDeliveryUrl(`fileId=${encodeURIComponent(item.fileId)}&sz=w3000`),
+            fallbackUrl: gdriveDeliveryUrl(`fileId=${encodeURIComponent(item.fileId)}&original=1`)
+          }));
+        }
+        if (resolutionMode === "full-res") {
+          return items.map(item => !item.fileId ? item : ({
+            ...item,
+            url: gdriveDeliveryUrl(`fileId=${encodeURIComponent(item.fileId)}&original=1`),
+            fallbackUrl: undefined
+          }));
+        }
+        if (isMobileShare) {
+          const szForShare = items.length <= 5
+            ? "w4000"
+            : (items.length <= 15 ? "w3000" : "w2400");
+          return items.map(item => !item.fileId ? item : ({
+            ...item,
+            url: gdriveDeliveryUrl(`fileId=${encodeURIComponent(item.fileId)}&sz=${szForShare}`),
+            fallbackUrl: gdriveDeliveryUrl(`fileId=${encodeURIComponent(item.fileId)}&original=1`)
+          }));
+        }
+        return items;
+      };
+
       if (!useShare) {
-        if (downloadItems.length === 1) {
-          const item = downloadItems[0];
+        const desktopItems = resolveItemsForMode(downloadItems, false);
+        if (desktopItems.length === 1) {
+          const item = desktopItems[0];
           const origHtml = btnEl ? btnEl.innerHTML : "";
           if (btnEl) {
             btnEl.disabled = true;
@@ -10473,32 +10504,24 @@
               btnEl.textContent = `Downloading (${formatTransferBytes(bytesLoaded)})...`;
             }
           });
+          let downloaded = false;
           if (fetched[0]) {
             const dlBlob = fetched[0].blob || new Blob([fetched[0].bytes], { type: fetched[0].type });
             triggerBlobDownload(dlBlob, item.downloadName);
+            downloaded = true;
           }
           if (btnEl) {
             btnEl.disabled = false;
             btnEl.innerHTML = origHtml;
           }
-          return;
+          return downloaded;
         }
-        await handleZipDownload(downloadItems, btnEl, `${safeSlugName}-${label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}.zip`);
-        return;
+        await handleZipDownload(desktopItems, btnEl, `${safeSlugName}-${label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}.zip`);
+        return true;
       }
 
       const origHtml = btnEl ? btnEl.innerHTML : "";
-      const szForShare = downloadItems.length <= 5
-        ? "w4000"
-        : (downloadItems.length <= 15 ? "w3000" : "w2400");
-      const shareItems = downloadItems.map(item => {
-        if (!item.fileId) return item;
-        return {
-          ...item,
-          url: gdriveDeliveryUrl(`fileId=${encodeURIComponent(item.fileId)}&sz=${szForShare}`),
-          fallbackUrl: gdriveDeliveryUrl(`fileId=${encodeURIComponent(item.fileId)}&original=1`)
-        };
-      });
+      const shareItems = resolveItemsForMode(downloadItems, true);
 
       if (btnEl) {
         btnEl.disabled = true;
@@ -10514,7 +10537,7 @@
         btnEl.disabled = false;
         btnEl.innerHTML = origHtml;
       }
-      if (fetched.length === 0) return;
+      if (fetched.length === 0) return false;
 
       const fileObjects = fetched.map(item => {
         if (item.file instanceof File) return item.file;
@@ -10532,13 +10555,103 @@
             btnEl.innerHTML = origHtml;
           }, 2500);
         }
-        return;
+        return true;
       } catch (err) {
         const elapsed = Date.now() - shareAttemptStart;
-        if (err && err.name === "AbortError" && elapsed >= 600) return;
+        if (err && err.name === "AbortError" && elapsed >= 600) return false;
         // iOS Safari expired transient activation gesture or rejected auto-call -> open 1-tap Share Sheet modal
         showCameraRollShareSheet(fetched, label);
+        return true;
       }
+    }
+
+    function showSinglePhotoSaveChooser(singleItem, previewUrl, triggerBtn) {
+      if (!singleItem) return;
+      const existing = document.getElementById("portal-delivery-save-choice-modal");
+      if (existing) existing.remove();
+
+      const modal = document.createElement("div");
+      modal.id = "portal-delivery-save-choice-modal";
+      modal.className = "portal-quick-note-modal";
+      modal.style.display = "flex";
+      modal.innerHTML = `
+        <div class="portal-quick-note-box portal-delivery-share-box portal-save-choice-box" role="dialog" aria-modal="true" aria-labelledby="portal-save-choice-heading">
+          <div class="portal-quick-note-header">
+            <span class="portal-quick-note-title" id="portal-save-choice-heading">Download Photo</span>
+            <button type="button" class="portal-quick-note-close" id="delivery-save-choice-close" aria-label="Close download options">&times;</button>
+          </div>
+          <div class="portal-save-choice-meta">
+            ${previewUrl ? `<img src="${escapeHtml(previewUrl)}" alt="${escapeHtml(singleItem.filename)}" class="portal-save-choice-thumb">` : ""}
+            <div class="portal-save-choice-info">
+              <div class="portal-save-choice-fn">${escapeHtml(singleItem.filename)}</div>
+              <div class="portal-save-choice-ctx">${escapeHtml([singleItem.lookLabel, singleItem.toneLabel].filter(Boolean).join(" · "))}</div>
+            </div>
+          </div>
+          <div class="portal-save-choice-options">
+            <button type="button" class="portal-save-choice-btn is-gold-choice" data-save-choice="high-res">
+              <span class="portal-save-choice-title">High Resolution (Web &amp; Social)</span>
+              <span class="portal-save-choice-sub">Crisp 3000px JPEG &middot; Fast to save for Instagram, agencies &amp; phone</span>
+            </button>
+            <button type="button" class="portal-save-choice-btn" data-save-choice="full-res">
+              <span class="portal-save-choice-title">Full Resolution (Print Master)</span>
+              <span class="portal-save-choice-sub">Original untouched file &middot; Maximum detail &amp; largest file size</span>
+            </button>
+          </div>
+          <p class="portal-save-choice-error" id="portal-save-choice-error" style="display: none;"></p>
+        </div>
+      `;
+
+      document.body.appendChild(modal);
+
+      let isDownloading = false;
+      const onKeyDown = (ev) => {
+        if (ev.key === "Escape") close();
+      };
+      const close = () => {
+        document.removeEventListener("keydown", onKeyDown);
+        modal.remove();
+        if (triggerBtn && typeof triggerBtn.focus === "function" && document.body.contains(triggerBtn)) {
+          try { triggerBtn.focus({ preventScroll: true }); } catch (e) {}
+        }
+      };
+
+      document.addEventListener("keydown", onKeyDown);
+      modal.querySelector("#delivery-save-choice-close").addEventListener("click", close);
+      modal.addEventListener("click", (ev) => {
+        if (ev.target === modal && !isDownloading) close();
+      });
+
+      const choiceBtns = Array.from(modal.querySelectorAll("[data-save-choice]"));
+      const errorEl = modal.querySelector("#portal-save-choice-error");
+      choiceBtns.forEach(btn => {
+        btn.addEventListener("click", async () => {
+          if (isDownloading) return;
+          isDownloading = true;
+          if (errorEl) {
+            errorEl.style.display = "none";
+            errorEl.textContent = "";
+          }
+          choiceBtns.forEach(b => { b.disabled = true; });
+          const chosenMode = btn.dataset.saveChoice === "full-res" ? "full-res" : "high-res";
+          const titleEl = btn.querySelector(".portal-save-choice-title");
+          const ok = await handleCameraRollSave(
+            [singleItem],
+            titleEl || btn,
+            `${singleItem.lookLabel || "Edit"} · ${singleItem.filename}`,
+            { resolutionMode: chosenMode }
+          );
+          isDownloading = false;
+          if (ok) {
+            close();
+          } else {
+            choiceBtns.forEach(b => { b.disabled = false; });
+            if (errorEl) {
+              errorEl.textContent = "Could not download this file right now. Please try again.";
+              errorEl.style.display = "block";
+            }
+          }
+        });
+      });
     }
 
     function formatDeliveryLookNum(look, lIdx) {
@@ -11311,10 +11424,15 @@
           const singleItem = {
             fileId: fId,
             filename: fn,
+            toneLabel: toneLab,
+            lookLabel: lookLab,
             downloadName: `${lookLab.replace(/[^a-zA-Z0-9]+/g, "_")}_${stem}_${safeTone}${ext}`,
             url: gdriveDeliveryUrl(`fileId=${encodeURIComponent(fId)}&original=1`)
           };
-          handleCameraRollSave([singleItem], saveBtn, `${lookLab} · ${fn}`);
+          const cardEl = saveBtn.closest(".portal-delivery-card");
+          const cardImgEl = cardEl ? cardEl.querySelector(".portal-delivery-img") : null;
+          const previewSrc = cardImgEl ? cardImgEl.src : "";
+          showSinglePhotoSaveChooser(singleItem, previewSrc, saveBtn);
           return;
         }
 

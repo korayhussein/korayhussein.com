@@ -24,12 +24,12 @@ function getS3Client() {
   });
 }
 
-async function streamToMasterBuffer(webBody) {
+async function streamToMasterBuffer(webBody, targetWidth = 1600, quality = 84) {
   const source = Readable.fromWeb(webBody);
   const transformer = sharp({ limitInputPixels: false, failOn: "none" })
     .rotate()
-    .resize({ width: 1600, withoutEnlargement: true })
-    .jpeg({ quality: 84, progressive: true, mozjpeg: true });
+    .resize({ width: targetWidth, withoutEnlargement: true })
+    .jpeg({ quality, progressive: true, mozjpeg: true });
 
   source.on("error", (err) => transformer.destroy(err));
   source.pipe(transformer);
@@ -66,7 +66,7 @@ export default async function handler(req, res) {
   }
 
   const rawW = parseInt(query.w || "720", 10) || 720;
-  const bucketW = rawW <= 800 ? 720 : (rawW <= 1300 ? 1200 : 1600);
+  const bucketW = rawW <= 800 ? 720 : (rawW <= 1300 ? 1200 : (rawW <= 1800 ? 1600 : 3000));
 
   const bucketName = process.env.R2_BUCKET_NAME || "korayhussein-proofs";
   const publicBaseUrl = (process.env.R2_PUBLIC_URL || "https://pub-c64c2ecfb504495cb6e4b8d1dde437c0.r2.dev").replace(/\/+$/, "");
@@ -105,6 +105,32 @@ export default async function handler(req, res) {
     if (!upstream.ok || /^text\/html/i.test(upstreamType) || !upstream.body) {
       if (upstream.body && upstream.body.cancel) await upstream.body.cancel();
       return res.status(upstream.status || 404).json({ error: "Failed to fetch master image from Google Drive" });
+    }
+
+    if (bucketW === 3000) {
+      const w3000Buf = await streamToMasterBuffer(upstream.body, 3000, 92);
+      const s3 = getS3Client();
+      if (s3) {
+        try {
+          await s3.send(new PutObjectCommand({
+            Bucket: bucketName,
+            Key: `_delivery_thumbs/${fileId}_w3000.jpg`,
+            Body: w3000Buf,
+            ContentType: "image/jpeg",
+            CacheControl: "public, max-age=31536000, immutable",
+          }));
+        } catch (r2Err) {
+          console.warn("R2 w3000 upload warning:", r2Err && r2Err.message ? r2Err.message : r2Err);
+        }
+      }
+      res.setHeader("Content-Type", "image/jpeg");
+      res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+      res.setHeader("Content-Length", String(w3000Buf.length));
+      res.setHeader("X-Thumb-Generated", "sharp-r2");
+      if (req.method === "HEAD") {
+        return res.status(200).end();
+      }
+      return res.status(200).send(w3000Buf);
     }
 
     const w1600Buf = await streamToMasterBuffer(upstream.body);

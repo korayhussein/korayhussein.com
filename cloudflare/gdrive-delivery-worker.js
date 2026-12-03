@@ -390,7 +390,7 @@ async function handleProxyImage(requestMethod, fileId, rawSz, isOriginal) {
   }
   const szMatch = String(rawSz || "w1600").match(/^w(\d{3,4})$/i);
   const clampedW = szMatch ? Math.min(4096, Math.max(400, parseInt(szMatch[1], 10))) : 1600;
-  const bucketW = clampedW <= 800 ? 720 : (clampedW <= 1300 ? 1200 : 1600);
+  const bucketW = clampedW <= 800 ? 720 : (clampedW <= 1300 ? 1200 : (clampedW <= 1800 ? 1600 : 3000));
   const originalUrl = `https://drive.usercontent.google.com/download?id=${encodeURIComponent(fileId)}&export=download&confirm=t`;
   const fetchHeaders = {
     "User-Agent": "Mozilla/5.0 (compatible; KorayHusseinGallery/1.0)"
